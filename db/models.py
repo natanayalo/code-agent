@@ -1168,8 +1168,9 @@ class EphemeralSecret(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     task: Mapped[Task | None] = relationship()
 
 
-# Keep operational readiness alert tables in a focused module while registering
-# them on Base.metadata for create_all and Alembic autogeneration.
+# Keep operational readiness alert and bridge token tables in focused modules
+# while registering them on Base.metadata for create_all and Alembic autogeneration.
+from db.client_token_models import ScopedClientToken  # noqa: E402,F401
 from db.readiness_alert_models import (  # noqa: E402,F401
     ReadinessAlertAcknowledgment,
     ReadinessAlertDelivery,

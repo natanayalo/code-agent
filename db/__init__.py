@@ -1,6 +1,7 @@
 """Database models and shared metadata exports."""
 
 from db.base import Base
+from db.client_token_models import ScopedClientToken
 from db.models import (
     Artifact,
     MemoryAdmissionDecision,
@@ -21,6 +22,7 @@ __all__ = [
     "MemoryObservation",
     "PersonalMemory",
     "ProjectMemory",
+    "ScopedClientToken",
     "Session",
     "Task",
     "TemporalTaskState",

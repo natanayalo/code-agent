@@ -1167,3 +1167,39 @@ To roll back, remove the webhook URL configuration and restart the API; evidence
 is retained and attempts resume if the same URL is configured again. Downgrading
 the database migration explicitly deletes webhook delivery evidence, so retain
 it before downgrade if needed.
+
+### Scoped bridge client tokens (M32-1)
+
+Manage revocable, expiring, repository-scoped bridge bearer tokens through the
+operator CLI (`python -m apps.api.client_token_cli`). Only SHA-256 digests are
+stored in `scoped_client_tokens`; raw bearer tokens are revealed once at minting
+or rotation, and default expiry is 30 days.
+
+Supported scopes are strictly `tasks:read`, `tasks:submit`, and `tasks:cancel`.
+Empty repository grants, unconfigured repository keys absent from
+`CODE_AGENT_ALLOWED_REPOS`, `schedules:read`, `approvals:decide`, `schedules:write`,
+and unknown scopes are rejected fail-closed.
+
+```bash
+# Mint a read-only token for one configured repository key
+.venv/bin/python -m apps.api.client_token_cli mint \
+  --client-id hermes-assistant \
+  --scope tasks:read \
+  --repo dummy
+
+# Inspect token metadata without revealing token secrets or digests
+.venv/bin/python -m apps.api.client_token_cli inspect --client-id hermes-assistant
+
+# Rotate an unrevoked token (retains stable client_id and old audit row)
+.venv/bin/python -m apps.api.client_token_cli rotate --token-id <token-uuid>
+
+# Immediately revoke a token while retaining audit history
+.venv/bin/python -m apps.api.client_token_cli revoke --token-id <token-uuid> --reason operator_revoked
+```
+
+Bearer tokens are confined to the bridge dependency (`require_scoped_client_token`);
+existing operator routes reject `Authorization: Bearer ...` headers even when
+operator headers or session cookies are also supplied. To roll back, revoke the
+active client token(s) via the CLI and keep the additive `scoped_client_tokens`
+table intact to preserve audit history unless explicitly exported before an
+Alembic downgrade.
