@@ -162,6 +162,8 @@ completed-task ledger; keep completed work here instead.
 
 ### Dependencies
 
+- Chore(deps-dev): bump terser from 5.46.2 to 5.51.4 in /dashboard ([#491](https://github.com/natanayalo/code-agent/pull/491))
+
 - Chore(deps): bump react-router and react-router-dom in /dashboard ([#488](https://github.com/natanayalo/code-agent/pull/488))
 
 - Chore(deps): bump cryptography from 48.0.1 to 50.0.0 ([#355](https://github.com/natanayalo/code-agent/pull/355))
