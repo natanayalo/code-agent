@@ -162,6 +162,8 @@ completed-task ledger; keep completed work here instead.
 
 ### Dependencies
 
+- Chore(deps-dev): bump pytest-asyncio from 1.4.0 to 1.4.1.post1 ([#476](https://github.com/natanayalo/code-agent/pull/476))
+
 - Chore(deps-dev): bump filelock from 4.2.1 to 4.3.0 ([#489](https://github.com/natanayalo/code-agent/pull/489))
 
 - Chore(deps-dev): bump terser from 5.46.2 to 5.51.4 in /dashboard ([#491](https://github.com/natanayalo/code-agent/pull/491))
