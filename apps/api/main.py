@@ -28,6 +28,7 @@ from apps.api.readiness_alerts import (  # noqa: E402
     readiness_alert_configuration,
 )
 from apps.api.routes.auth import router as auth_router  # noqa: E402
+from apps.api.routes.bridge_tasks import router as bridge_tasks_router  # noqa: E402
 from apps.api.routes.github import router as github_router  # noqa: E402
 from apps.api.routes.health import router as health_router  # noqa: E402
 from apps.api.routes.knowledge_base import router as knowledge_base_router  # noqa: E402
@@ -215,6 +216,7 @@ def _register_routers(app: FastAPI) -> None:
     app.include_router(metrics_router)
     app.include_router(auth_router)
     app.include_router(tasks_router)
+    app.include_router(bridge_tasks_router)
     app.include_router(proposals_router)
     app.include_router(schedules_router)
     app.include_router(sessions_router)

@@ -1203,3 +1203,23 @@ operator headers or session cookies are also supplied. To roll back, revoke the
 active client token(s) via the CLI and keep the additive `scoped_client_tokens`
 table intact to preserve audit history unless explicitly exported before an
 Alembic downgrade.
+
+### Safe bridge task observation (M32-2)
+
+Read-only bridge task inspection is exposed via `GET /bridge/tasks` and
+`GET /bridge/tasks/{task_id}` (requiring `tasks:read` on a scoped client bearer
+token). Both endpoints emit versioned `v1` allowlisted projections
+(`SafeTaskSummary` / `SafeTaskDetail` / `SafeTaskListResponse`) and exclude raw
+logs, diffs, credentials, interaction payloads, trace destinations, and internal
+artifact paths. Returned prose (`result_summary`, `failure.error_summary`,
+`approval.reason`) is scrubbed for `<private>...</private>` blocks and embedded
+credentials, bounded in length, and tagged `prose_trust="untrusted_external"`.
+
+Repository grants are filtered server-side before total counts and pagination;
+unknown, repo-less, or out-of-grant tasks return an identical `404`
+(`task_not_found`) on `GET /bridge/tasks/{task_id}`. `GET /bridge/tasks` supports
+`repo_key`, repeated `status`, `time_window=today` (resolved in `Asia/Jerusalem`
+and converted to UTC `[start, end)` bounds on `created_at` or `updated_at` via
+`time_field`), explicit timezone-aware `created_after` / `created_before` /
+`updated_after` / `updated_before`, and bounded pagination (`limit` 1..100,
+`offset` >= 0).
