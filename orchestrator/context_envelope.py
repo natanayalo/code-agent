@@ -19,6 +19,7 @@ from pydantic import Field
 
 from db.base import utc_now
 from orchestrator.state import MemoryContext, OrchestratorModel, TaskSpec
+from privacy.redaction import mask_embedded_credentials as _mask_embedded_credentials
 from sandbox.redact import SecretRedactor, mask_url_credentials
 from workers.base import WorkerRequest
 from workers.prompt_workspace import _extract_front_matter_metadata
@@ -32,17 +33,6 @@ MAX_DEPENDENCY_OUTPUTS, MAX_DEPENDENCY_SUMMARY_CHARS, MAX_GATED_MEMORY_ENTRIES =
 MAX_BUILD_SYSTEMS, MAX_FILES_TOUCHED, MAX_SELECTED_REFERENCES = 10, 200, 200
 FORBIDDEN_SECRET_KEYS = frozenset(
     {"password", "token", "secret", "api_key", "private_key", "credential"}
-)
-_EMBEDDED_CREDENTIAL_ASSIGNMENT = re.compile(
-    r"(?i)(?P<label>(?P<key_quote>['\"]?)\b(?:password|passwd|pwd|api\s*[_-]?\s*key|"
-    r"client\s*[_-]?\s*secret|access\s*[_-]?\s*token|auth\s*[_-]?\s*token|secret|"
-    r"credential)\b(?P=key_quote)\s*[:=]\s*)"
-    r"(?P<quote>['\"]?)(?P<value>[^\s,;'\"]{4,})(?P=quote)"
-)
-_EMBEDDED_BEARER_TOKEN = re.compile(r"(?i)(\bauthorization\s*:\s*bearer\s+)[^\s,;]{4,}")
-_EMBEDDED_PROVIDER_TOKEN = re.compile(
-    r"(?<![A-Za-z0-9])(?:gh[pousr]_[A-Za-z0-9]{20,}|sk-[A-Za-z0-9_-]{16,}|"
-    r"AKIA[0-9A-Z]{16})(?![A-Za-z0-9])"
 )
 _GIT_STATE_TIMEOUT_SECONDS = 10.0
 _GIT_STREAM_CHUNK_BYTES = 65536
@@ -699,18 +689,6 @@ def _is_credential_key(key: str) -> bool:
         lk.endswith(f"_{fsk}") or lk.startswith(f"{fsk}_") or f"_{fsk}_" in lk
         for fsk in FORBIDDEN_SECRET_KEYS
     )
-
-
-def _mask_embedded_credentials(value: str) -> str:
-    """Redact high-confidence credential literals embedded in free-form text."""
-
-    def _replace_assignment(match: re.Match[str]) -> str:
-        quote = match.group("quote")
-        return f"{match.group('label')}{quote}[REDACTED]{quote}"
-
-    masked = _EMBEDDED_CREDENTIAL_ASSIGNMENT.sub(_replace_assignment, value)
-    masked = _EMBEDDED_BEARER_TOKEN.sub(r"\1[REDACTED]", masked)
-    return _EMBEDDED_PROVIDER_TOKEN.sub("[REDACTED]", masked)
 
 
 def _sanitize_dict(data: dict[str, Any], legacy_secrets: list[str]) -> dict[str, Any]:

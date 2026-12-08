@@ -5,6 +5,8 @@ from __future__ import annotations
 import re
 from typing import Final
 
+from privacy.redaction import mask_url_credentials
+
 REDACTED_OUTPUT_LIMIT: Final[int] = 32768
 
 
@@ -80,11 +82,6 @@ class StreamingRedactor:
         result = self._redactor.redact(sanitized) if self._redactor else sanitized
         self._buffer = ""
         return result
-
-
-def mask_url_credentials(text: str) -> str:
-    """Mask credentials in repository URLs to prevent leaking secrets."""
-    return re.sub(r"://[^/ ]+@", "://****@", text)
 
 
 def sanitize_command(command: str, redactor: SecretRedactor | None) -> str:

@@ -27,6 +27,10 @@ from repositories.sqlalchemy import (
     WorkerNodeRepository,
     WorkerRunRepository,
 )
+from repositories.sqlalchemy_bridge_tasks import (
+    BridgeObservedTaskRecord,
+    BridgeTaskObservationRepository,
+)
 from repositories.sqlalchemy_capacity import ExecutionCapacityPermitRepository
 from repositories.sqlalchemy_client_tokens import (
     ScopedClientTokenAlreadyRevokedError,
@@ -37,6 +41,8 @@ from repositories.sqlalchemy_readiness_alerts import ReadinessAlertRepository
 
 __all__ = [
     "ArtifactRepository",
+    "BridgeObservedTaskRecord",
+    "BridgeTaskObservationRepository",
     "ExecutionPlanRepository",
     "ExecutionCapacityPermitRepository",
     "HumanInteractionRepository",
