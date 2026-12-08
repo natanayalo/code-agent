@@ -1,6 +1,6 @@
 # Status
 
-Planning snapshot: **2026-10-31**. This describes repository capabilities and
+Planning snapshot: **2026-12-07**. This describes repository capabilities and
 tracked work, not the health or activation state of a deployed instance.
 
 ## Current phase
@@ -93,8 +93,8 @@ schedules do not require a new scheduler or schedule access in this bridge.
 
 | Order | Slice | Status | Completion condition |
 | --- | --- | --- | --- |
-| 0 | M32-0: M2 readiness reconciliation | In progress | Reconcile [PR #430](https://github.com/natanayalo/code-agent/pull/430) with current master, review hardening/regression evidence, and record remaining live gates. |
-| 1 | M32-1: Scoped client tokens | Planned | Operator-only token lifecycle; expiring, revocable, repository-scoped bearer access. |
+| 0 | M32-0: M2 readiness reconciliation | Repository gate complete | [PR #430](https://github.com/natanayalo/code-agent/pull/430) splits A–H merged into `master` via PRs #479–#486 (including `docs/security/m2-*.md` and `docs/pr430-split-plan.md`), unblocking synthetic `M32-1`–`M32-4` development; live activation, real provider refresh, and rollback gates remain open before `M32-5`. |
+| 1 | M32-1: Scoped client tokens | Ready to scope | Operator-only token lifecycle; expiring, revocable, repository-scoped bearer access. |
 | 2 | M32-2: Safe task observation | Planned | Versioned sanitized task views with server-side repository filtering. |
 | 3 | M32-3: Attributed task commands | Planned | Atomic, idempotent scout/coding submissions and own-client cancellation. |
 | 4 | M32-4: MCP facade | Planned | Four scope-filtered tools over authenticated private MCP with pinned-client tests. |
@@ -109,11 +109,11 @@ remain in the bridge plan until then.
 
 | Item | Status | Next action |
 | --- | --- | --- |
-| [Security closeout, PR #430](https://github.com/natanayalo/code-agent/pull/430) | Draft / approval-gated | M32-0 tracks reconciliation with current master; review credential-refresh and isolation evidence plus activation/rollback gates before M32-5. The PR's historical dependency-alert count is not a current security assessment. |
+| [Security closeout, PR #430](https://github.com/natanayalo/code-agent/pull/430) | Closed / splits merged; live gates open | PR #430 was superseded by splits A–H (merged via PRs #479–#486); live activation, real provider refresh, and rollback gates in [M2 closeout](security/m2-closeout.md) remain open before `M32-5`. |
 | [OPS-1: Dependency PR triage](https://github.com/natanayalo/code-agent/issues/455) | Ready to scope | Review current advisories/CI and record a disposition per update; requalify Temporal compatibility before any SDK update. |
 | [OPS-2: Required compatibility check](https://github.com/natanayalo/code-agent/issues/457) | External follow-up | Inspect current branch rules; the workflow alone does not prove enforcement. Obtain explicit approval for any setting change. |
 
-As of this snapshot, 13 dependency PRs remain open. Their inventory and
+As of this snapshot, 5 dependency PRs remain open. Their inventory and
 validation/disposition checklist live in the dependency-triage issue; refresh
 that inventory when triaging rather than treating this count as live state.
 
