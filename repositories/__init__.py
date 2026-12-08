@@ -28,6 +28,10 @@ from repositories.sqlalchemy import (
     WorkerRunRepository,
 )
 from repositories.sqlalchemy_capacity import ExecutionCapacityPermitRepository
+from repositories.sqlalchemy_client_tokens import (
+    ScopedClientTokenAlreadyRevokedError,
+    ScopedClientTokenRepository,
+)
 from repositories.sqlalchemy_plan import ExecutionPlanRepository
 from repositories.sqlalchemy_readiness_alerts import ReadinessAlertRepository
 
@@ -42,6 +46,8 @@ __all__ = [
     "ObservationRepository",
     "OperationalHealthRepository",
     "ReadinessAlertRepository",
+    "ScopedClientTokenAlreadyRevokedError",
+    "ScopedClientTokenRepository",
     "PersonalMemoryRepository",
     "ProjectMemoryRepository",
     "ProposalRepository",

@@ -25,6 +25,7 @@ EXPECTED_TABLES = {
     "memory_project",
     "proposals",
     "runtime_cutovers",
+    "scoped_client_tokens",
     "sessions",
     "session_states",
     "tasks",

@@ -475,6 +475,12 @@ def _build_session_factory(resolved_env: Mapping[str, str]) -> Any:
     return create_session_factory(engine)
 
 
+def build_session_factory_from_env(environ: Mapping[str, str] | None = None) -> Any:
+    """Build a SQLAlchemy session factory from environment configuration."""
+    resolved_env = os.environ if environ is None else environ
+    return _build_session_factory(resolved_env)
+
+
 def _build_container_manager(resolved_env: Mapping[str, str]) -> DockerSandboxContainerManager:
     sandbox_image = resolved_env.get(SANDBOX_IMAGE_ENV_VAR)
     resolved_sandbox_image = sandbox_image.strip() if sandbox_image else ""

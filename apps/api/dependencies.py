@@ -5,14 +5,15 @@ from __future__ import annotations
 import hashlib
 import hmac
 import logging
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from typing import TYPE_CHECKING, Any, cast
 
 if TYPE_CHECKING:
     from apps.api.task_schemas import SanitizedCreateTaskIngress, SanitizedTaskReplayIngress
 from urllib.parse import urlparse
 
-from fastapi import HTTPException, Request, status
+from fastapi import Depends, HTTPException, Request, status
+from sqlalchemy.orm import Session, sessionmaker
 
 from apps.api.auth import (
     API_SHARED_SECRET_HEADER,
@@ -22,6 +23,11 @@ from apps.api.auth import (
     ApiAuthConfig,
     decode_dashboard_token,
 )
+from apps.api.client_token_auth import (
+    authenticate_and_authorize_request,
+    has_bearer_authorization,
+)
+from apps.api.client_tokens import ClientPrincipal
 from apps.api.config import SystemConfig
 from apps.api.github_body import read_github_body
 from apps.api.telegram_security import SECRET_PATTERN
@@ -53,6 +59,57 @@ def get_system_config(request: Request) -> SystemConfig:
     return cast(SystemConfig, request.app.state.system_config)
 
 
+def get_session_factory(request: Request) -> sessionmaker[Session]:
+    """Return the persistence session factory for bridge auth or fail closed."""
+    explicit_factory = getattr(request.app.state, "session_factory", None)
+    if explicit_factory is not None:
+        return cast(sessionmaker[Session], explicit_factory)
+    task_service = getattr(request.app.state, "task_service", None)
+    service_factory = getattr(task_service, "session_factory", None)
+    if service_factory is not None:
+        return cast(sessionmaker[Session], service_factory)
+    raise HTTPException(
+        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+        detail="Persistence session factory is not configured for this app instance.",
+    )
+
+
+def _reject_bearer_token_on_operator_route(request: Request) -> None:
+    """Reject Bearer tokens on operator routes even when operator credentials are present."""
+    if has_bearer_authorization(request):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=(
+                "Bearer tokens are confined to the bridge and cannot authenticate "
+                "operator endpoints."
+            ),
+        )
+
+
+def require_scoped_client_token(
+    required_scope: str,
+    *,
+    operation: str | None = None,
+) -> Callable[..., ClientPrincipal]:
+    """Build a FastAPI dependency that validates a scoped bridge bearer token."""
+    resolved_operation = operation or required_scope
+
+    def _dependency(
+        request: Request,
+        session_factory: sessionmaker[Session] = Depends(get_session_factory),
+        system_config: SystemConfig = Depends(get_system_config),
+    ) -> ClientPrincipal:
+        return authenticate_and_authorize_request(
+            request=request,
+            session_factory=session_factory,
+            system_config=system_config,
+            required_scope=required_scope,
+            operation=resolved_operation,
+        )
+
+    return _dependency
+
+
 def _ensure_secret_matches(
     *,
     request: Request,
@@ -77,6 +134,7 @@ def _ensure_secret_matches(
 
 def require_api_auth(request: Request) -> None:
     """Require the shared API secret for direct task and generic webhook routes."""
+    _reject_bearer_token_on_operator_route(request)
     auth_config = get_api_auth_config(request)
     if auth_config.shared_secret is None:
         if getattr(request.app.state, "task_service", None) is None:
@@ -97,6 +155,7 @@ def require_api_auth(request: Request) -> None:
 
 def require_dashboard_user(request: Request) -> None:
     """Require a valid dashboard session cookie."""
+    _reject_bearer_token_on_operator_route(request)
     auth_config = get_api_auth_config(request)
     if auth_config.shared_secret is None:
         raise HTTPException(
@@ -165,6 +224,7 @@ def enforce_csrf_protection(request: Request) -> None:
 
 def require_any_valid_auth(request: Request) -> None:
     """Allow either header-based or cookie-based authentication."""
+    _reject_bearer_token_on_operator_route(request)
     auth_config = get_api_auth_config(request)
     if auth_config.shared_secret is None:
         # If task service is active but no secret is set, it's a server misconfiguration.

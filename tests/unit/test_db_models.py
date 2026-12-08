@@ -43,6 +43,7 @@ EXPECTED_TABLES = {
     "memory_project",
     "proposals",
     "runtime_cutovers",
+    "scoped_client_tokens",
     "sessions",
     "session_states",
     "tasks",
@@ -246,3 +247,52 @@ def _decision_values(
         "reason": "Looks useful.",
         "source_observation_id": source_observation_id,
     }
+
+
+def test_model_metadata_enforces_scoped_client_token_constraints() -> None:
+    """Scoped client token metadata requires non-empty identity and unique digests."""
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine)
+
+    tokens = Base.metadata.tables["scoped_client_tokens"]
+    assert {"client_id", "token_digest", "scopes", "repo_keys", "expires_at", "revoked_at"} <= set(
+        tokens.c.keys()
+    )
+
+    with engine.begin() as connection:
+        connection.execute(
+            tokens.insert().values(
+                id="tok-1",
+                client_id="hermes-assistant",
+                token_digest="a" * 64,
+                scopes=["tasks:read"],
+                repo_keys=["dummy"],
+                expires_at=Base.metadata.tables["tasks"].c.created_at.default.arg(None),
+            )
+        )
+
+    with pytest.raises(IntegrityError):
+        with engine.begin() as connection:
+            connection.execute(
+                tokens.insert().values(
+                    id="tok-dup-digest",
+                    client_id="hermes-assistant",
+                    token_digest="a" * 64,
+                    scopes=["tasks:read"],
+                    repo_keys=["dummy"],
+                    expires_at=Base.metadata.tables["tasks"].c.created_at.default.arg(None),
+                )
+            )
+
+    with pytest.raises(IntegrityError):
+        with engine.begin() as connection:
+            connection.execute(
+                tokens.insert().values(
+                    id="tok-empty-client",
+                    client_id="",
+                    token_digest="b" * 64,
+                    scopes=["tasks:read"],
+                    repo_keys=["dummy"],
+                    expires_at=Base.metadata.tables["tasks"].c.created_at.default.arg(None),
+                )
+            )
