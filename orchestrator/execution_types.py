@@ -80,6 +80,7 @@ class TaskSubmission(ExecutionModel):
     callback_url: str | None = Field(default=None, max_length=2048)
     session: SubmissionSession = Field(default_factory=SubmissionSession)
     repair_for_task_id: str | None = None
+    created_by_client_id: str | None = Field(default=None, min_length=1, max_length=128)
     post_terminal_quality_evaluation: bool = False
 
     @field_validator("callback_url")
@@ -151,6 +152,10 @@ class TaskReplayRequest(ExecutionModel):
 
 class TaskSubmissionValidationError(ValueError):
     """Raised when a task submission payload is semantically invalid."""
+
+
+class DeliveryPayloadConflictError(ValueError):
+    """Raised when an idempotency/delivery key is reused with a different payload."""
 
 
 class ArtifactSnapshot(ExecutionModel):
@@ -625,6 +630,7 @@ class DeliveryKey:
 
     channel: str
     delivery_id: str
+    payload_digest: str | None = None
 
 
 @dataclass(frozen=True)

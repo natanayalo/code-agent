@@ -52,6 +52,7 @@ class TaskRepository:
         route_reason: str | None = None,
         trace_context: dict[str, str] | None = None,
         repair_for_task_id: str | None = None,
+        created_by_client_id: str | None = None,
     ) -> Task:
         kwargs = {"id": task_id} if task_id is not None else {}
         task = Task(
@@ -79,6 +80,7 @@ class TaskRepository:
             route_reason=route_reason,
             trace_context=trace_context or {},
             repair_for_task_id=repair_for_task_id,
+            created_by_client_id=created_by_client_id,
         )
         self.session.add(task)
         self.session.flush()

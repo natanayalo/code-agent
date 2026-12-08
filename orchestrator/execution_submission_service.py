@@ -25,6 +25,7 @@ from orchestrator.execution_resume_service import restore_decomposed_execution_s
 from orchestrator.execution_types import (
     POST_TERMINAL_QUALITY_EVALUATION_CONSTRAINT,
     DeliveryKey,
+    DeliveryPayloadConflictError,
     SubmissionSession,
     TaskReplayRequest,
     TaskReplayResult,
@@ -350,6 +351,7 @@ def _persist_submission(
             priority=submission.priority,
             queue_lane=queue_lane,
             repair_for_task_id=submission.repair_for_task_id,
+            created_by_client_id=submission.created_by_client_id,
             orchestration_runtime=OrchestrationRuntime.TEMPORAL,
         )
         interaction_repo.sync_task_spec_flags(task_id=task.id, task_spec=task_spec)
@@ -388,6 +390,18 @@ def _persist_submission(
         )
 
 
+def _ensure_matching_delivery_digest(existing_delivery: Any, expected_digest: str | None) -> None:
+    existing_digest = getattr(existing_delivery, "payload_digest", None)
+    if (
+        expected_digest is not None
+        and existing_digest is not None
+        and existing_digest != expected_digest
+    ):
+        raise DeliveryPayloadConflictError(
+            "Idempotency key was already used with a different request payload."
+        )
+
+
 def _link_delivery_to_task(
     self: Any,
     *,
@@ -402,6 +416,7 @@ def _link_delivery_to_task(
                 channel=delivery_key.channel,
                 delivery_id=delivery_key.delivery_id,
                 task_id=task_id,
+                payload_digest=delivery_key.payload_digest,
             )
         return None
     except IntegrityError:
@@ -411,11 +426,13 @@ def _link_delivery_to_task(
         )
         if existing_delivery is None:
             raise
+        _ensure_matching_delivery_digest(existing_delivery, delivery_key.payload_digest)
         if existing_delivery.task_id is None:
             claimed_delivery = delivery_repo.attach_task_if_unassigned(
                 channel=delivery_key.channel,
                 delivery_id=delivery_key.delivery_id,
                 task_id=task_id,
+                payload_digest=delivery_key.payload_digest,
             )
             if claimed_delivery is not None:
                 return None
@@ -425,6 +442,7 @@ def _link_delivery_to_task(
             )
             if existing_delivery is None:
                 raise
+            _ensure_matching_delivery_digest(existing_delivery, delivery_key.payload_digest)
             if existing_delivery.task_id is None:
                 raise RuntimeError("Inbound delivery exists without a task_id after dedupe retry.")
         return existing_delivery.task_id

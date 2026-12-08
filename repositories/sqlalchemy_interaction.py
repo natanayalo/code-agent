@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
-from sqlalchemy import select, update
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.orm import Session
 
 from db.base import utc_now
@@ -288,10 +288,12 @@ class InboundDeliveryRepository:
         channel: str,
         delivery_id: str,
         task_id: str | None = None,
+        payload_digest: str | None = None,
     ) -> InboundDelivery:
         delivery = InboundDelivery(
             channel=channel,
             delivery_id=delivery_id,
+            payload_digest=payload_digest,
             task_id=task_id,
         )
         self.session.add(delivery)
@@ -316,15 +318,27 @@ class InboundDeliveryRepository:
         channel: str,
         delivery_id: str,
         task_id: str,
+        payload_digest: str | None = None,
     ) -> InboundDelivery | None:
+        conditions = [
+            InboundDelivery.channel == channel,
+            InboundDelivery.delivery_id == delivery_id,
+            InboundDelivery.task_id.is_(None),
+        ]
+        if payload_digest is not None:
+            conditions.append(
+                or_(
+                    InboundDelivery.payload_digest.is_(None),
+                    InboundDelivery.payload_digest == payload_digest,
+                )
+            )
+        values: dict[str, Any] = {"task_id": task_id}
+        if payload_digest is not None:
+            values["payload_digest"] = func.coalesce(InboundDelivery.payload_digest, payload_digest)
         statement = (
             update(InboundDelivery)
-            .where(
-                InboundDelivery.channel == channel,
-                InboundDelivery.delivery_id == delivery_id,
-                InboundDelivery.task_id.is_(None),
-            )
-            .values(task_id=task_id)
+            .where(*conditions)
+            .values(**values)
             .returning(InboundDelivery.id)
         )
         result = self.session.execute(statement)

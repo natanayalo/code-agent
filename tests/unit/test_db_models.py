@@ -296,3 +296,15 @@ def test_model_metadata_enforces_scoped_client_token_constraints() -> None:
                     expires_at=Base.metadata.tables["tasks"].c.created_at.default.arg(None),
                 )
             )
+
+
+def test_model_metadata_defines_bridge_attribution_and_delivery_digest() -> None:
+    """Tasks accept nullable created_by_client_id and inbound_deliveries accept payload_digest."""
+    tasks_col = Base.metadata.tables["tasks"].c["created_by_client_id"]
+    assert tasks_col.nullable is True
+    assert "ix_tasks_created_by_client_id" in {
+        idx.name for idx in Base.metadata.tables["tasks"].indexes
+    }
+
+    digest_col = Base.metadata.tables["inbound_deliveries"].c["payload_digest"]
+    assert digest_col.nullable is True

@@ -29,6 +29,7 @@ from repositories.sqlalchemy import (
 )
 from repositories.sqlalchemy_bridge_tasks import (
     BridgeObservedTaskRecord,
+    BridgeTaskAttributionRecord,
     BridgeTaskObservationRepository,
 )
 from repositories.sqlalchemy_capacity import ExecutionCapacityPermitRepository
@@ -42,6 +43,7 @@ from repositories.sqlalchemy_readiness_alerts import ReadinessAlertRepository
 __all__ = [
     "ArtifactRepository",
     "BridgeObservedTaskRecord",
+    "BridgeTaskAttributionRecord",
     "BridgeTaskObservationRepository",
     "ExecutionPlanRepository",
     "ExecutionCapacityPermitRepository",

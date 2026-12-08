@@ -115,6 +115,16 @@ class BridgeObservedTaskRecord:
     failure_event_kind: str | None
     failure_event_hint: str | None
     failure_event_message: str | None
+    created_by_client_id: str | None = None
+
+
+@dataclass(frozen=True)
+class BridgeTaskAttributionRecord:
+    """Minimal read-only attribution metadata checked before cancelling a bridge task."""
+
+    task_id: str
+    repo_url: str | None
+    created_by_client_id: str | None
 
 
 @dataclass(frozen=True)
@@ -191,6 +201,24 @@ class BridgeTaskObservationRepository:
         if task is None:
             return None
         return self._hydrate_records([task])[0]
+
+    def get_task_attribution_record(self, task_id: str) -> BridgeTaskAttributionRecord | None:
+        """Fetch repo and client attribution metadata for fail-closed authorization."""
+        clean_id = task_id.strip()
+        if not clean_id:
+            return None
+        row = self.session.execute(
+            select(Task.id, Task.repo_url, Task.created_by_client_id).where(Task.id == clean_id)
+        ).first()
+        if row is None:
+            return None
+        return BridgeTaskAttributionRecord(
+            task_id=str(row.id),
+            repo_url=str(row.repo_url) if row.repo_url is not None else None,
+            created_by_client_id=(
+                str(row.created_by_client_id) if row.created_by_client_id is not None else None
+            ),
+        )
 
     def _filtered_task_select(
         self,
@@ -293,6 +321,7 @@ class BridgeTaskObservationRepository:
                     failure_event_kind=failure_event.failure_kind,
                     failure_event_hint=failure_event.next_action_hint,
                     failure_event_message=failure_event.message,
+                    created_by_client_id=task.created_by_client_id,
                 )
             )
         return records

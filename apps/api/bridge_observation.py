@@ -88,6 +88,7 @@ class SafeTaskSummary(SafeObservationModel):
     repo_key: str
     branch: str | None = None
     status: str
+    created_by_client_id: str | None = None
     created_at: datetime
     updated_at: datetime
     worker: SafeTaskWorker
@@ -403,6 +404,7 @@ def project_safe_task_summary(
         repo_key=repo_key,
         branch=record.branch,
         status=record.status,
+        created_by_client_id=record.created_by_client_id,
         created_at=record.created_at,
         updated_at=record.updated_at,
         worker=_extract_safe_worker(record),
@@ -423,6 +425,7 @@ def project_safe_task_detail(
         repo_key=repo_key,
         branch=record.branch,
         status=record.status,
+        created_by_client_id=record.created_by_client_id,
         created_at=record.created_at,
         updated_at=record.updated_at,
         worker=_extract_safe_worker(record),
