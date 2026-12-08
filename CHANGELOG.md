@@ -7,6 +7,8 @@ completed-task ledger; keep completed work here instead.
 
 ### Added
 
+- Feat: add safe task observation bridge views (M32-2) ([#494](https://github.com/natanayalo/code-agent/pull/494))
+
 - Feat: add scoped client tokens for bridge auth (M32-1) ([#493](https://github.com/natanayalo/code-agent/pull/493))
 
 - Feat: add dashboard schedule management controls ([#470](https://github.com/natanayalo/code-agent/pull/470))
