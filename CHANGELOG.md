@@ -168,6 +168,8 @@ completed-task ledger; keep completed work here instead.
 
 ### Dependencies
 
+- Chore(deps): bump fastapi and arize-phoenix-otel ([#495](https://github.com/natanayalo/code-agent/pull/495))
+
 - Chore(deps-dev): bump cross-spawn from 7.0.6 to 7.1.2 in /dashboard ([#492](https://github.com/natanayalo/code-agent/pull/492))
 
 - Chore(deps-dev): bump pytest from 9.1.1 to 9.2.0 ([#477](https://github.com/natanayalo/code-agent/pull/477))
