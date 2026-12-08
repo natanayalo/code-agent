@@ -14,7 +14,7 @@ _REDACTABLE_TYPES = (*_CONTAINER_TYPES, str)
 _EMBEDDED_CREDENTIAL_ASSIGNMENT = re.compile(
     r"(?i)(?P<label>(?P<key_quote>['\"]?)\b(?:password|passwd|pwd|api\s*[_-]?\s*key|"
     r"client\s*[_-]?\s*secret|access\s*[_-]?\s*token|auth\s*[_-]?\s*token|"
-    r"bearer\s*[_-]?\s*token|secret|credential)\b(?P=key_quote)\s*[:=]\s*)"
+    r"bearer\s*[_-]?\s*token|token|secret|credential)\b(?P=key_quote)\s*[:=]\s*)"
     r"(?P<quote>['\"]?)(?P<value>[^\s,;'\"]{4,})(?P=quote)"
 )
 _EMBEDDED_AUTH_HEADER_TOKEN = re.compile(r"(?i)(\bauthorization\s*:\s*bearer\s+)[^\s,;]{4,}")

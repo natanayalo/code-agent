@@ -570,3 +570,92 @@ def test_bridge_repository_edge_cases_and_updated_filters(bridge_env) -> None:
         list_safe_tasks(sf, principal=empty_principal, system_config=cfg, limit=0)
     with pytest.raises(ValueError, match="offset must be greater"):
         list_safe_tasks(sf, principal=empty_principal, system_config=cfg, offset=-1)
+
+
+def _seed_retried_attempts(session_factory, session_id: str) -> None:
+    _seed_task(
+        session_factory,
+        session_id=session_id,
+        task_id="retried-completed",
+        repo_url="https://github.com/org/dummy.git",
+        status=TaskStatus.COMPLETED,
+        created_at=datetime(2026, 7, 1, 10, 0, tzinfo=UTC),
+        updated_at=datetime(2026, 7, 1, 10, 30, tzinfo=UTC),
+    )
+    _seed_task(
+        session_factory,
+        session_id=session_id,
+        task_id="retried-running",
+        repo_url="https://github.com/org/dummy.git",
+        status=TaskStatus.IN_PROGRESS,
+        created_at=datetime(2026, 7, 1, 11, 0, tzinfo=UTC),
+        updated_at=datetime(2026, 7, 1, 11, 10, tzinfo=UTC),
+    )
+    with session_scope(session_factory) as session:
+        done_task = session.get(Task, "retried-completed")
+        run_task = session.get(Task, "retried-running")
+        assert done_task is not None and run_task is not None
+        done_task.attempt_count = 2
+        run_task.attempt_count = 2
+        session.add_all(
+            [
+                WorkerRun(
+                    id=generate_uuid(),
+                    task_id="retried-completed",
+                    worker_type=WorkerType.CODEX,
+                    started_at=datetime(2026, 7, 1, 10, 5, tzinfo=UTC),
+                    finished_at=datetime(2026, 7, 1, 10, 10, tzinfo=UTC),
+                    status=WorkerRunStatus.FAILURE,
+                    summary="Attempt 1 timed out",
+                    verifier_outcome={"passed": False, "failure_kind": "timeout"},
+                ),
+                WorkerRun(
+                    id=generate_uuid(),
+                    task_id="retried-completed",
+                    worker_type=WorkerType.CODEX,
+                    started_at=datetime(2026, 7, 1, 10, 20, tzinfo=UTC),
+                    finished_at=datetime(2026, 7, 1, 10, 25, tzinfo=UTC),
+                    status=WorkerRunStatus.SUCCESS,
+                    summary="Retry succeeded cleanly",
+                    verifier_outcome={"passed": True, "summary": "Retry passed"},
+                ),
+                TaskTimelineEvent(
+                    id=generate_uuid(),
+                    task_id="retried-completed",
+                    attempt_number=1,
+                    sequence_number=1,
+                    event_key="done-fail-1",
+                    event_type=TimelineEventType.TASK_FAILED,
+                    message="Attempt 1 timed out",
+                    payload={"failure_kind": "timeout"},
+                ),
+                TaskTimelineEvent(
+                    id=generate_uuid(),
+                    task_id="retried-running",
+                    attempt_number=1,
+                    sequence_number=1,
+                    event_key="run-fail-1",
+                    event_type=TimelineEventType.TASK_FAILED,
+                    message="Attempt 1 failed",
+                    payload={"failure_kind": "timeout", "next_action_hint": "stale_hint"},
+                ),
+            ]
+        )
+
+
+def test_bridge_retried_task_omits_stale_attempt_failures(bridge_env) -> None:
+    """Retried-then-completed or active next-attempt tasks never leak earlier attempt failures."""
+    _seed_retried_attempts(bridge_env["session_factory"], bridge_env["session_id"])
+    client: TestClient = bridge_env["client"]
+    headers = {"Authorization": f"Bearer {bridge_env['dummy_token']}"}
+    done_resp = client.get("/bridge/tasks/retried-completed", headers=headers)
+    assert done_resp.status_code == 200
+    done_body = done_resp.json()
+    assert done_body["status"] == "completed"
+    assert done_body["worker"]["latest_run_status"] == "success"
+    assert done_body["result_summary"] == "Retry succeeded cleanly"
+    assert done_body["failure"] is None
+
+    run_resp = client.get("/bridge/tasks/retried-running", headers=headers)
+    assert run_resp.status_code == 200
+    assert run_resp.json()["failure"] is None

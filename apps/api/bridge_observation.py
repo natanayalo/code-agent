@@ -24,9 +24,11 @@ OPERATOR_TIMEZONE = ZoneInfo(OPERATOR_TIMEZONE_NAME)
 DEFAULT_BRIDGE_PAGE_LIMIT = 20
 MAX_BRIDGE_PAGE_LIMIT = 100
 MAX_BRIDGE_PROSE_CHARS = 500
+MAX_BRIDGE_HINT_CHARS = 128
 UNTRUSTED_PROSE_FIELDS: tuple[str, ...] = (
     "result_summary",
     "failure.error_summary",
+    "failure.next_action_hint",
     "approval.reason",
 )
 _FAILURE_HINT_BY_KIND: dict[str, str] = {
@@ -312,6 +314,8 @@ def _extract_safe_approval(record: BridgeObservedTaskRecord) -> SafeTaskApproval
 
 
 def _extract_safe_failure(record: BridgeObservedTaskRecord) -> SafeTaskFailure | None:
+    if record.status == TaskStatus.COMPLETED.value:
+        return None
     approval_meta = record.approval_meta or {}
     run_failed = record.latest_run_status in {
         WorkerRunStatus.FAILURE.value,
@@ -358,7 +362,9 @@ def _extract_safe_failure(record: BridgeObservedTaskRecord) -> SafeTaskFailure |
 
     raw_hint = verifier.get("next_action_hint") or record.failure_event_hint
     if raw_hint is not None:
-        next_action_hint: str | None = str(raw_hint)
+        next_action_hint: str | None = sanitize_untrusted_prose(
+            str(raw_hint), max_chars=MAX_BRIDGE_HINT_CHARS
+        ) or _FAILURE_HINT_BY_KIND.get(failure_kind)
     elif record.latest_run_requested_permission:
         next_action_hint = "request_higher_permission"
     else:

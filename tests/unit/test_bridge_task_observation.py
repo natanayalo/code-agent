@@ -460,3 +460,49 @@ def test_verifier_summary_fallback_without_worker_summary() -> None:
     )
     assert projected.result_summary == "Fallback verifier note"
     assert projected.failure is None
+
+
+def test_completed_task_suppresses_stale_failure_and_sanitizes_jsonb_hint() -> None:
+    """Completed tasks drop prior failure context and sanitize JSONB next_action_hint values."""
+    completed_with_stale = project_safe_task_summary(
+        _sample_record(
+            status="completed",
+            latest_run_status="success",
+            latest_run_verifier_meta={"passed": True, "summary": "Retried cleanly"},
+            failed_node_kind="timeout",
+            failure_event_type="task_failed",
+            failure_event_kind="timeout",
+            failure_event_hint="old_hint",
+            failure_event_message="Old failure from attempt 1",
+            last_error="Old failure",
+            approval_meta=None,
+            pending_approval_count=0,
+        ),
+        repo_key="dummy",
+    )
+    assert completed_with_stale.failure is None
+    assert "failure.next_action_hint" in completed_with_stale.untrusted_fields
+
+    secret_val = "secret_" + "value_123"
+    hint_input = f"inspect <private>hidden</private> {'tok' + 'en='}{secret_val} " + ("x" * 140)
+    failed_with_dirty_hint = project_safe_task_summary(
+        _sample_record(
+            status="failed",
+            latest_run_verifier_meta={
+                "passed": False,
+                "failure_kind": "provider_error",
+                "next_action_hint": hint_input,
+            },
+            approval_meta=None,
+            pending_approval_count=0,
+        ),
+        repo_key="dummy",
+    )
+    assert failed_with_dirty_hint.failure is not None
+    hint = failed_with_dirty_hint.failure.next_action_hint
+    assert hint is not None
+    assert len(hint) <= 128
+    assert hint.endswith(" [truncated]")
+    assert "hidden" not in hint
+    assert secret_val not in hint
+    assert "[redacted-private]" in hint

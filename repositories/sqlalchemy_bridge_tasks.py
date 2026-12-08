@@ -224,8 +224,22 @@ class BridgeTaskObservationRepository:
         task_ids = [task.id for task in tasks]
         latest_runs = self._load_latest_runs(task_ids)
         pending_map = self._load_pending_interactions(task_ids)
-        failed_node_map = self._load_failed_node_kinds(task_ids)
-        failure_event_map = self._load_latest_failure_events(task_ids)
+        non_completed_tasks = [
+            task for task in tasks if _enum_str(task.status) != TaskStatus.COMPLETED.value
+        ]
+        non_completed_attempts = {
+            task.id: int(task.attempt_count or 0) for task in non_completed_tasks
+        }
+        failed_node_map = (
+            self._load_failed_node_kinds([task.id for task in non_completed_tasks])
+            if non_completed_tasks
+            else {}
+        )
+        failure_event_map = (
+            self._load_latest_failure_events(non_completed_attempts)
+            if non_completed_attempts
+            else {}
+        )
 
         records: list[BridgeObservedTaskRecord] = []
         for task in tasks:
@@ -288,7 +302,9 @@ class BridgeTaskObservationRepository:
             select(WorkerRun)
             .where(WorkerRun.task_id.in_(task_ids))
             .order_by(
-                WorkerRun.started_at.desc(), WorkerRun.finished_at.desc(), WorkerRun.id.desc()
+                WorkerRun.started_at.desc().nulls_last(),
+                WorkerRun.finished_at.desc().nulls_last(),
+                WorkerRun.id.desc(),
             )
         )
         runs_by_task: dict[str, WorkerRun] = {}
@@ -343,11 +359,15 @@ class BridgeTaskObservationRepository:
                 failed.setdefault(str(task_id), str(failure_kind))
         return failed
 
-    def _load_latest_failure_events(self, task_ids: list[str]) -> dict[str, _FailureEventSummary]:
+    def _load_latest_failure_events(
+        self, current_attempts_by_task: Mapping[str, int]
+    ) -> dict[str, _FailureEventSummary]:
+        if not current_attempts_by_task:
+            return {}
         stmt = (
             select(TaskTimelineEvent)
             .where(
-                TaskTimelineEvent.task_id.in_(task_ids),
+                TaskTimelineEvent.task_id.in_(list(current_attempts_by_task.keys())),
                 TaskTimelineEvent.event_type.in_(_FAILURE_EVENT_TYPES),
             )
             .order_by(
@@ -359,6 +379,9 @@ class BridgeTaskObservationRepository:
         events: dict[str, _FailureEventSummary] = {}
         for row in self.session.scalars(stmt).all():
             if row.task_id in events:
+                continue
+            current_attempt = current_attempts_by_task.get(row.task_id, 0)
+            if current_attempt > 0 and row.attempt_number != current_attempt:
                 continue
             payload = row.payload if isinstance(row.payload, Mapping) else {}
             raw_kind = payload.get("failure_kind")
