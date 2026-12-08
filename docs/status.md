@@ -95,8 +95,8 @@ schedules do not require a new scheduler or schedule access in this bridge.
 | --- | --- | --- | --- |
 | 0 | M32-0: M2 readiness reconciliation | Repository gate complete | [PR #430](https://github.com/natanayalo/code-agent/pull/430) splits A–H merged into `master` via PRs #479–#486 (including `docs/security/m2-*.md` and `docs/pr430-split-plan.md`), unblocking synthetic `M32-1`–`M32-4` development; live activation, real provider refresh, and rollback gates remain open before `M32-5`. |
 | 1 | M32-1: Scoped client tokens | Complete ([PR #493](https://github.com/natanayalo/code-agent/pull/493)) | Operator-only token lifecycle; expiring, revocable, repository-scoped bearer access. |
-| 2 | M32-2: Safe task observation | Ready for review (`feat/m32-2-safe-task-observation`) | Versioned sanitized task views (`GET /bridge/tasks`, `GET /bridge/tasks/{task_id}`) with server-side repository filtering, `Asia/Jerusalem` `"today"` UTC intervals, and untrusted-prose redaction. |
-| 3 | M32-3: Attributed task commands | Planned | Atomic, idempotent scout/coding submissions and own-client cancellation. |
+| 2 | M32-2: Safe task observation | Complete ([PR #494](https://github.com/natanayalo/code-agent/pull/494)) | Versioned sanitized task views (`GET /bridge/tasks`, `GET /bridge/tasks/{task_id}`) with server-side repository filtering, `Asia/Jerusalem` `"today"` UTC intervals, and untrusted-prose redaction. |
+| 3 | M32-3: Attributed task commands | Ready for review (`feat/m32-3-attributed-task-commands`) | Atomic, attributed (`created_by_client_id`), idempotent scout/coding submissions (`POST /bridge/tasks`) and own-client cancellation (`POST /bridge/tasks/{task_id}/cancel`). |
 | 4 | M32-4: MCP facade | Planned | Four scope-filtered tools over authenticated private MCP with pinned-client tests. |
 | 5 | M32-5: Hermes read-only integration | Planned / approval-gated | Approved private connection; existing local Telegram chat queries allowed tasks with a read-only token. |
 | 6 | M32-6: Confirmed write activation | Planned / approval-gated | Approved scope expansion; every submit/cancel confirmed; execution approvals remain with Code Agent. |

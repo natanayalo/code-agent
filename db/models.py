@@ -285,6 +285,7 @@ class Task(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     repair_for_task_id: Mapped[str | None] = mapped_column(
         ForeignKey("tasks.id", ondelete="SET NULL"), nullable=True, index=True
     )
+    created_by_client_id: Mapped[str | None] = mapped_column(String(128), nullable=True, index=True)
 
     session: Mapped[Session] = relationship(back_populates="tasks")
     worker_runs: Mapped[list[WorkerRun]] = relationship(back_populates="task")
@@ -615,6 +616,7 @@ class InboundDelivery(UUIDPrimaryKeyMixin, TimestampMixin, Base):
 
     channel: Mapped[str] = mapped_column(String(50), nullable=False)
     delivery_id: Mapped[str] = mapped_column(String(255), nullable=False)
+    payload_digest: Mapped[str | None] = mapped_column(String(64), nullable=True)
     task_id: Mapped[str | None] = mapped_column(
         ForeignKey("tasks.id", ondelete="SET NULL"),
         nullable=True,

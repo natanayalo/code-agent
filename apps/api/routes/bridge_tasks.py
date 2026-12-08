@@ -1,4 +1,4 @@
-"""Safe bridge task observation endpoints gated by scoped client bearer tokens."""
+"""Safe bridge task observation and attributed command endpoints."""
 
 from __future__ import annotations
 
@@ -8,6 +8,13 @@ from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session, sessionmaker
 
+from apps.api.bridge_commands import (
+    BridgeSubmitTaskRequest,
+    SafeBridgeTaskSubmitResponse,
+    cancel_bridge_task,
+    raise_http_for_bridge_submit_error,
+    submit_bridge_task,
+)
 from apps.api.bridge_observation import (
     DEFAULT_BRIDGE_PAGE_LIMIT,
     MAX_BRIDGE_PAGE_LIMIT,
@@ -22,9 +29,16 @@ from apps.api.config import SystemConfig
 from apps.api.dependencies import (
     get_session_factory,
     get_system_config,
+    get_task_service,
     require_scoped_client_token,
 )
 from db.enums import TaskStatus
+from orchestrator.execution import (
+    DeliveryPayloadConflictError,
+    TaskExecutionService,
+    TaskSubmissionValidationError,
+    TemporalUnavailableError,
+)
 
 router = APIRouter(prefix="/bridge", tags=["bridge"])
 
@@ -87,6 +101,59 @@ def bridge_get_task(
             task_id=task_id,
             principal=principal,
             system_config=system_config,
+        )
+    except BridgeTaskNotFoundError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={"code": "task_not_found", "detail": "Task not found."},
+        ) from exc
+
+
+@router.post(
+    "/tasks",
+    response_model=SafeBridgeTaskSubmitResponse,
+    status_code=status.HTTP_202_ACCEPTED,
+)
+def bridge_submit_task(
+    payload: BridgeSubmitTaskRequest,
+    principal: ClientPrincipal = Depends(
+        require_scoped_client_token("tasks:submit", operation="bridge.submit_task")
+    ),
+    system_config: SystemConfig = Depends(get_system_config),
+    task_service: TaskExecutionService = Depends(get_task_service),
+) -> SafeBridgeTaskSubmitResponse:
+    """Submit an attributed, idempotent task scoped to an authorized repository."""
+    try:
+        return submit_bridge_task(
+            payload,
+            principal=principal,
+            system_config=system_config,
+            task_service=task_service,
+        )
+    except (
+        DeliveryPayloadConflictError,
+        TaskSubmissionValidationError,
+        TemporalUnavailableError,
+    ) as exc:
+        raise_http_for_bridge_submit_error(exc)
+
+
+@router.post("/tasks/{task_id}/cancel", response_model=SafeTaskDetail)
+def bridge_cancel_task(
+    task_id: str,
+    principal: ClientPrincipal = Depends(
+        require_scoped_client_token("tasks:cancel", operation="bridge.cancel_task")
+    ),
+    system_config: SystemConfig = Depends(get_system_config),
+    task_service: TaskExecutionService = Depends(get_task_service),
+) -> SafeTaskDetail:
+    """Cancel an attributed bridge task after enforcing repo grant and ownership."""
+    try:
+        return cancel_bridge_task(
+            task_id,
+            principal=principal,
+            system_config=system_config,
+            task_service=task_service,
         )
     except BridgeTaskNotFoundError as exc:
         raise HTTPException(

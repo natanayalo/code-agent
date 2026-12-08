@@ -59,6 +59,7 @@ from orchestrator.execution_types import (
     ArtifactSnapshot,
     CreateTaskOutcome,
     DeliveryKey,
+    DeliveryPayloadConflictError,
     ExecutionModel,
     HumanInteractionSnapshot,
     InteractionInboxCard,
@@ -222,6 +223,10 @@ class TaskExecutionService:
                 existing = InboundDeliveryRepository(session).get_by_channel_delivery(
                     channel=delivery_key.channel, delivery_id=delivery_key.delivery_id
                 )
+                if existing is not None:
+                    execution_submission_service._ensure_matching_delivery_digest(
+                        existing, delivery_key.payload_digest
+                    )
                 if existing is not None and existing.task_id is not None:
                     snapshot = self.get_task(existing.task_id)
                     if snapshot is None:
@@ -384,6 +389,7 @@ __all__ = [
     "ArtifactSnapshot",
     "CreateTaskOutcome",
     "DeliveryKey",
+    "DeliveryPayloadConflictError",
     "ExecutionHealthMetrics",
     "ExecutionModel",
     "HumanInteractionSnapshot",

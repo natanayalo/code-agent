@@ -1223,3 +1223,19 @@ and converted to UTC `[start, end)` bounds on `created_at` or `updated_at` via
 `time_field`), explicit timezone-aware `created_after` / `created_before` /
 `updated_after` / `updated_before`, and bounded pagination (`limit` 1..100,
 `offset` >= 0).
+
+### Attributed bridge task commands (M32-3)
+
+Attributed bridge mutations are exposed via `POST /bridge/tasks`
+(`tasks:submit`) and `POST /bridge/tasks/{task_id}/cancel` (`tasks:cancel`).
+Submissions accept only `repo_key`, optional `branch`, `task_text`,
+`mode` (`coding` or `scout`), optional `conversation_key`, and required
+`idempotency_key`; arbitrary URLs, worker overrides, secret references,
+callbacks, and custom budgets/constraints are rejected (`422`). Repositories
+are resolved server-side, conversations are isolated under
+`channel="bridge"` keyed by `client_id`, `created_by_client_id` is persisted
+on `tasks`, and `inbound_deliveries` deduplicates `(channel, client_id:key)`
+with a SHA-256 `payload_digest` (`409 idempotency_conflict` on changed
+payloads). Cancellation enforces both current repository grants and matching
+`created_by_client_id` (surviving token rotation for the same `client_id`)
+before invoking `TaskExecutionService.cancel_task`.
