@@ -211,6 +211,8 @@ completed-task ledger; keep completed work here instead.
 
 ### Documentation
 
+- Docs: sync M32-0 repository gate status after PR 430 splits ([#490](https://github.com/natanayalo/code-agent/pull/490))
+
 - Docs: reconcile PR 430 ownership and preserved evidence (PR #430 split H) ([#486](https://github.com/natanayalo/code-agent/pull/486))
 
 - Docs: plan m32 code agent bridge execution slices ([#471](https://github.com/natanayalo/code-agent/pull/471))
