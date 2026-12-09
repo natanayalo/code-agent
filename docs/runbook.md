@@ -1268,3 +1268,90 @@ responses without raw exceptions or partial state.
 To roll back `/mcp` access immediately, revoke the active client token(s) via
 `python -m apps.api.client_token_cli revoke` without dropping additive bridge
 tables.
+
+### Opt-in Hermes bridge Compose integration (M32-5)
+
+Repo-side preparation is provided via the opt-in Compose override
+`docker-compose.bridge.yml`. Live activation remains gated on M2 activation
+readiness and explicit operator approval (see [M2 operations](security/m2-operations.md)
+and [M32 bridge plan](m32_code_agent_bridge.md#m32-5--hermes-read-only-integration)).
+
+`docker-compose.bridge.yml` attaches **only** the `api` service to the dedicated
+`internal: true` Docker network `code_agent_hermes_bridge` (explicit network name
+`code_agent_hermes_bridge`) with network alias `code-agent-api`, exposing
+`http://code-agent-api:8000/mcp` internally without publishing new host ports or
+adding any public `/mcp` route on `telegram-ingress` or `ngrok`. Existing M2
+loopback bindings and `nginx` ingress isolation remain unchanged.
+`DEFAULT_MCP_ALLOWED_HOSTS` in `apps/api/mcp_security.py` already includes
+`code-agent-api` and `code-agent-api:*` (and `docker-compose.bridge.yml` forwards
+optional `CODE_AGENT_MCP_ALLOWED_HOSTS` / `CODE_AGENT_MCP_ALLOWED_ORIGINS`
+overrides).
+
+1. **Validate merged Compose configuration (without printing secrets):**
+
+   ```bash
+   docker compose --env-file /protected/code-agent.env \
+     -f docker-compose.yml -f docker-compose.bridge.yml config --quiet
+   ```
+
+2. **Mint a read-only `hermes-assistant` token for a dummy repository:**
+
+   Ensure `dummy` is explicitly configured in `CODE_AGENT_ALLOWED_REPOS` (never
+   infer access for all repositories), then mint a read-only token:
+
+   ```bash
+   .venv/bin/python -m apps.api.client_token_cli mint \
+     --client-id hermes-assistant \
+     --scope tasks:read \
+     --repo dummy
+   ```
+
+   Store the revealed raw token only in the protected Hermes `local_private`
+   environment file as `CODE_AGENT_HERMES_SCOPED_TOKEN` (never in git, never in
+   `codex_daily` or `interactive_codex`, and never pass
+   `CODE_AGENT_API_SHARED_SECRET`). In Hermes `local_private`, configure the MCP
+   entry for `http://code-agent-api:8000/mcp` with
+   `Authorization: Bearer ${CODE_AGENT_HERMES_SCOPED_TOKEN}`,
+   `trust: untrusted`, `tools.include: [get_task, list_tasks]`, `prompts: false`,
+   `resources: false`, and `sampling.enabled: false`, joining the external
+   `code_agent_hermes_bridge` network.
+
+3. **Opt-in startup (only after M2 activation approval):**
+
+   ```bash
+   docker compose --project-name code-agent --env-file /protected/code-agent.env \
+     -f docker-compose.yml -f docker-compose.bridge.yml \
+     up -d postgres temporal temporal-ui migrate api worker dashboard
+   ```
+
+   Include `-f /protected/code-agent-host-ports.yml` when applying the M2
+   Temporal UI port override.
+
+4. **Verification steps:**
+
+   - Inspect `docker network inspect code_agent_hermes_bridge` to confirm
+     `Internal: true` and that only `api` (from Code Agent) and Hermes
+     `local_private` are attached.
+   - Confirm no new host ports were published (`docker compose ... ps`) and that
+     public `telegram-ingress` / `ngrok` still return `404` for `/mcp`.
+   - From the `local_private` Telegram chat, verify authorized `dummy` queries
+     (`list_tasks`, `get_task`, and `"What tasks failed today and why?"`),
+     out-of-grant repository denial, absence of write/approval tools, and
+     immediate failure (`401 invalid_token`) after token revocation.
+
+5. **Rollback:**
+
+   - Revoke the active `hermes-assistant` token without dropping audit tables:
+
+     ```bash
+     .venv/bin/python -m apps.api.client_token_cli revoke \
+       --token-id <token-uuid> \
+       --reason operator_revoked
+     ```
+
+   - Remove or disable the Code Agent MCP server entry and
+     `CODE_AGENT_HERMES_SCOPED_TOKEN` from the Hermes `local_private` config/env.
+   - Recreate the `api` container without `-f docker-compose.bridge.yml`
+     (`docker compose --project-name code-agent --env-file /protected/code-agent.env -f docker-compose.yml up -d api`)
+     and remove `code_agent_hermes_bridge` once Hermes is detached, keeping M2
+     ingress hardening and database records intact.
