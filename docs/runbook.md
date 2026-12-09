@@ -1239,3 +1239,32 @@ with a SHA-256 `payload_digest` (`409 idempotency_conflict` on changed
 payloads). Cancellation enforces both current repository grants and matching
 `created_by_client_id` (surviving token rotation for the same `client_id`)
 before invoking `TaskExecutionService.cancel_task`.
+
+### Authenticated MCP bridge facade (M32-4)
+
+The `/mcp` endpoint is mounted on the FastAPI app using the official `mcp`
+Python SDK (`StreamableHTTPSessionManager` in `stateless=True`,
+`json_response=True` mode). It exposes strictly four bridge tools backed by the
+M32-2 observation and M32-3 command services, with resources, prompts,
+logging, completions, sampling, and the internal `tools/registry.py` catalog
+disabled:
+
+- `list_tasks` (`tasks:read`, `readOnlyHint=true`)
+- `get_task` (`tasks:read`, `readOnlyHint=true`)
+- `submit_task` (`tasks:submit`, `readOnlyHint=false`)
+- `cancel_task` (`tasks:cancel`, `readOnlyHint=false`, `destructiveHint=true`)
+
+Every HTTP request to `/mcp` enforces DNS-rebinding `Host`/`Origin` checks for
+approved private/local endpoints (`127.0.0.1`, `localhost`, `[::1]`, `api`,
+`code-agent-api`, or explicit non-wildcard entries in
+`CODE_AGENT_MCP_ALLOWED_HOSTS` / `CODE_AGENT_MCP_ALLOWED_ORIGINS`), validates
+persisted bearer token state (`401 invalid_token` when missing, expired, or
+revoked; `403 insufficient_scope` when authenticated with no valid bridge
+scopes), filters `tools/list` by the token's scopes, and reauthorizes every
+`tools/call` against live DB state. Semantic domain/validation/scope/outage
+errors are surfaced in protocol-compatible `CallToolResult(isError=True)`
+responses without raw exceptions or partial state.
+
+To roll back `/mcp` access immediately, revoke the active client token(s) via
+`python -m apps.api.client_token_cli revoke` without dropping additive bridge
+tables.

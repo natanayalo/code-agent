@@ -119,6 +119,89 @@ def _lookup_active_principal(
     return principal, client_id, token_id, "ok", ""
 
 
+def _deny_bridge_auth(
+    *,
+    client_id: str,
+    token_id: str,
+    operation: str,
+    outcome: str,
+    task_id: str | None,
+    started: float,
+    exc: HTTPException,
+) -> HTTPException:
+    log_bridge_auth_event(
+        client_id=client_id,
+        token_id=token_id,
+        operation=operation,
+        outcome=outcome,
+        task_id=task_id,
+        duration_ms=(time.perf_counter() - started) * 1000.0,
+    )
+    return exc
+
+
+def authenticate_bridge_client_request(
+    *,
+    request: Request,
+    session_factory: sessionmaker[Session],
+    operation: str = "bridge.auth",
+    task_id: str | None = None,
+    now_fn: Callable[[], datetime] = utc_now,
+    log_allowed: bool = True,
+) -> ClientPrincipal:
+    """Validate persisted bearer token state and require at least one valid bridge scope."""
+    started = time.perf_counter()
+    raw_token, parse_status = extract_bearer_token(request.headers)
+    if raw_token is None:
+        raise _deny_bridge_auth(
+            client_id="unknown",
+            token_id="none",
+            operation=operation,
+            outcome=parse_status,
+            task_id=task_id,
+            started=started,
+            exc=_invalid_token_exception("Missing or malformed bearer token."),
+        )
+
+    principal, client_id, token_id, lookup_status, detail = _lookup_active_principal(
+        raw_token=raw_token,
+        session_factory=session_factory,
+        now=utc_aware(now_fn()),
+    )
+    if principal is None:
+        raise _deny_bridge_auth(
+            client_id=client_id,
+            token_id=token_id,
+            operation=operation,
+            outcome=lookup_status,
+            task_id=task_id,
+            started=started,
+            exc=_invalid_token_exception(detail),
+        )
+
+    if not (principal.scopes & BRIDGE_ALLOWED_SCOPES):
+        raise _deny_bridge_auth(
+            client_id=client_id,
+            token_id=token_id,
+            operation=operation,
+            outcome="denied_insufficient_scope",
+            task_id=task_id,
+            started=started,
+            exc=_insufficient_scope_exception("Client token has no permitted bridge scopes."),
+        )
+
+    if log_allowed:
+        log_bridge_auth_event(
+            client_id=client_id,
+            token_id=token_id,
+            operation=operation,
+            outcome="allowed",
+            task_id=task_id,
+            duration_ms=(time.perf_counter() - started) * 1000.0,
+        )
+    return principal
+
+
 def authenticate_and_authorize_request(
     *,
     request: Request,
@@ -134,58 +217,45 @@ def authenticate_and_authorize_request(
     started = time.perf_counter()
     resolved_operation = operation or required_scope
 
-    def _deny(client_id: str, token_id: str, outcome: str, exc: HTTPException) -> HTTPException:
-        log_bridge_auth_event(
-            client_id=client_id,
-            token_id=token_id,
-            operation=resolved_operation,
-            outcome=outcome,
-            task_id=task_id,
-            duration_ms=(time.perf_counter() - started) * 1000.0,
-        )
-        return exc
-
-    raw_token, parse_status = extract_bearer_token(request.headers)
-    if raw_token is None:
-        raise _deny(
-            "unknown",
-            "none",
-            parse_status,
-            _invalid_token_exception("Missing or malformed bearer token."),
-        )
-
-    principal, client_id, token_id, lookup_status, detail = _lookup_active_principal(
-        raw_token=raw_token,
+    principal = authenticate_bridge_client_request(
+        request=request,
         session_factory=session_factory,
-        now=utc_aware(now_fn()),
+        operation=resolved_operation,
+        task_id=task_id,
+        now_fn=now_fn,
+        log_allowed=False,
     )
-    if principal is None:
-        raise _deny(client_id, token_id, lookup_status, _invalid_token_exception(detail))
 
     if required_scope not in BRIDGE_ALLOWED_SCOPES or not principal.has_scope(required_scope):
-        raise _deny(
-            client_id,
-            token_id,
-            "denied_insufficient_scope",
-            _insufficient_scope_exception(
+        raise _deny_bridge_auth(
+            client_id=principal.client_id,
+            token_id=principal.token_id,
+            operation=resolved_operation,
+            outcome="denied_insufficient_scope",
+            task_id=task_id,
+            started=started,
+            exc=_insufficient_scope_exception(
                 f"Client token lacks required scope '{required_scope}'.",
                 required_scope=required_scope,
             ),
         )
 
     if repo_key is not None and not principal.allows_repo(repo_key, system_config=system_config):
-        raise _deny(
-            client_id,
-            token_id,
-            "denied_forbidden_repository",
-            _insufficient_scope_exception(
+        raise _deny_bridge_auth(
+            client_id=principal.client_id,
+            token_id=principal.token_id,
+            operation=resolved_operation,
+            outcome="denied_forbidden_repository",
+            task_id=task_id,
+            started=started,
+            exc=_insufficient_scope_exception(
                 f"Repository '{repo_key}' is not authorized for this client token."
             ),
         )
 
     log_bridge_auth_event(
-        client_id=client_id,
-        token_id=token_id,
+        client_id=principal.client_id,
+        token_id=principal.token_id,
         operation=resolved_operation,
         outcome="allowed",
         task_id=task_id,
