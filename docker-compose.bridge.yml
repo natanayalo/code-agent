@@ -1,0 +1,13 @@
+services:
+  api:
+    environment:
+      CODE_AGENT_MCP_ALLOWED_HOSTS: ${CODE_AGENT_MCP_ALLOWED_HOSTS:-}
+      CODE_AGENT_MCP_ALLOWED_ORIGINS: ${CODE_AGENT_MCP_ALLOWED_ORIGINS:-}
+    networks:
+      code_agent_hermes_bridge:
+        aliases:
+          - code-agent-api
+networks:
+  code_agent_hermes_bridge:
+    name: code_agent_hermes_bridge
+    internal: true
