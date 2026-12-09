@@ -22,6 +22,7 @@ from apps.api.auth import (  # noqa: E402
 )
 from apps.api.ci_polling import CIPollingScheduler  # noqa: E402
 from apps.api.config import SystemConfig  # noqa: E402
+from apps.api.mcp_facade import mount_mcp_facade  # noqa: E402
 from apps.api.progress import create_outbound_http_clients  # noqa: E402
 from apps.api.readiness_alerts import (  # noqa: E402
     ReadinessAlertMonitor,
@@ -130,6 +131,72 @@ def _validate_security_config(app: FastAPI) -> None:
         )
 
 
+@asynccontextmanager
+async def _enter_mcp_lifespan(app: FastAPI) -> AsyncIterator[None]:
+    mcp_facade = getattr(app.state, "mcp_facade", None)
+    if mcp_facade is None:
+        yield
+        return
+    async with mcp_facade.run_session_manager():
+        yield
+
+
+@asynccontextmanager
+async def _run_managed_app_lifespan(
+    app: FastAPI, auth_config: ApiAuthConfig | None
+) -> AsyncIterator[None]:
+    outbound_http_clients = create_outbound_http_clients()
+    try:
+        app.state.outbound_http_clients = outbound_http_clients
+        app.state.api_auth_config = (
+            auth_config if auth_config is not None else build_api_auth_config_from_env()
+        )
+        app.state.system_config = SystemConfig.load_from_env()
+
+        built_service = build_task_service_from_env(outbound_http_clients=outbound_http_clients)
+        app.state.task_service = built_service
+        session_factory = getattr(built_service, "session_factory", None)
+        if isinstance(session_factory, sessionmaker):
+            initialize_persisted_cutover(session_factory)
+        _validate_security_config(app)
+
+        if app.state.task_service is not None:
+            async with app.state.task_service:
+                readiness_alert_monitor = _start_readiness_alert_monitor(app)
+                scout_scheduler = ScoutScheduler(
+                    task_service=app.state.task_service, config=app.state.system_config
+                )
+                scout_scheduler.start()
+                ci_polling_scheduler = CIPollingScheduler(
+                    task_service=app.state.task_service, config=app.state.system_config
+                )
+                ci_polling_scheduler.start()
+                try:
+                    async with _enter_mcp_lifespan(app):
+                        yield
+                finally:
+                    if readiness_alert_monitor is not None:
+                        await readiness_alert_monitor.stop()
+                    await scout_scheduler.stop()
+                    await ci_polling_scheduler.stop()
+        else:
+            async with _enter_mcp_lifespan(app):
+                yield
+    finally:
+        results = await asyncio.gather(
+            outbound_http_clients.telegram.aclose(),
+            outbound_http_clients.webhook.aclose(),
+            return_exceptions=True,
+        )
+        for result in results:
+            if isinstance(result, Exception):
+                logger.warning(
+                    "Failed to close outbound HTTP client during app shutdown",
+                    exc_info=result,
+                )
+        shutdown_callback_dns_executor()
+
+
 def _build_lifespan(
     task_service: TaskExecutionService | None, auth_config: ApiAuthConfig | None
 ) -> Any:
@@ -145,56 +212,8 @@ def _build_lifespan(
         bootstrap_phoenix_project_id()
 
         if task_service is None:
-            outbound_http_clients = create_outbound_http_clients()
-            try:
-                app.state.outbound_http_clients = outbound_http_clients
-                app.state.api_auth_config = (
-                    auth_config if auth_config is not None else build_api_auth_config_from_env()
-                )
-                app.state.system_config = SystemConfig.load_from_env()
-
-                built_service = build_task_service_from_env(
-                    outbound_http_clients=outbound_http_clients
-                )
-                app.state.task_service = built_service
-                session_factory = getattr(built_service, "session_factory", None)
-                if isinstance(session_factory, sessionmaker):
-                    initialize_persisted_cutover(session_factory)
-                _validate_security_config(app)
-
-                if app.state.task_service is not None:
-                    async with app.state.task_service:
-                        readiness_alert_monitor = _start_readiness_alert_monitor(app)
-                        scout_scheduler = ScoutScheduler(
-                            task_service=app.state.task_service, config=app.state.system_config
-                        )
-                        scout_scheduler.start()
-                        ci_polling_scheduler = CIPollingScheduler(
-                            task_service=app.state.task_service, config=app.state.system_config
-                        )
-                        ci_polling_scheduler.start()
-                        try:
-                            yield
-                        finally:
-                            if readiness_alert_monitor is not None:
-                                await readiness_alert_monitor.stop()
-                            await scout_scheduler.stop()
-                            await ci_polling_scheduler.stop()
-                else:
-                    yield
-            finally:
-                results = await asyncio.gather(
-                    outbound_http_clients.telegram.aclose(),
-                    outbound_http_clients.webhook.aclose(),
-                    return_exceptions=True,
-                )
-                for result in results:
-                    if isinstance(result, Exception):
-                        logger.warning(
-                            "Failed to close outbound HTTP client during app shutdown",
-                            exc_info=result,
-                        )
-                shutdown_callback_dns_executor()
+            async with _run_managed_app_lifespan(app, auth_config):
+                yield
         else:
             try:
                 app.state.api_auth_config = auth_config or ApiAuthConfig()
@@ -203,7 +222,8 @@ def _build_lifespan(
                 session_factory = getattr(task_service, "session_factory", None)
                 if isinstance(session_factory, sessionmaker):
                     initialize_persisted_cutover(session_factory)
-                yield
+                async with _enter_mcp_lifespan(app):
+                    yield
             finally:
                 shutdown_callback_dns_executor()
 
@@ -302,6 +322,7 @@ def create_app(
         lifespan=_build_lifespan(task_service, auth_config),
     )
     _register_routers(app)
+    mount_mcp_facade(app)
     app.add_middleware(TelegramBodyLimitMiddleware)
     _register_exception_handlers(app)
     return app
