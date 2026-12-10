@@ -106,6 +106,14 @@ existing Compose project and database before running migrations or startup.
 - Verify provider login and token refresh with each intended provider/runtime in
   the disposable deployment. Test writable caches and read-only auth separately.
   A failed refresh blocks activation until a concrete reviewed solution exists.
+
+  For a dedicated ChatGPT subscription login, run
+  `python -m sandbox.codex_login --auth-dir <private-pilot-home>` in the trusted
+  credential owner. It checks the remaining access-token lifetime and asks the
+  Codex app server to refresh and persist the managed login when 30 minutes or
+  less remain. Use `--force` for the preflight proof. Keep this directory and its
+  refresh credential outside task containers. Call the check before issuing
+  access. Use `--force` on a single authentication retry after a provider rejection.
 - Confirm FamilyFin/M0 IDs, images, states, configuration hashes, networks and
   Serve are unchanged. No new dashboard Tailscale exposure is authorized.
 - Present exact `up`/registration commands, service order and rollback route for
