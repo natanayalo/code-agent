@@ -30,6 +30,7 @@ class CodexLoginError(RuntimeError):
 class _Login:
     access_token: str = field(repr=False)
     expires_at: int
+    account_id: str | None = field(default=None, repr=False)
 
 
 def _read_login(home: Path) -> _Login:
@@ -48,7 +49,8 @@ def _read_login(home: Path) -> _Login:
             raise ValueError
     except (OSError, ValueError, TypeError, KeyError, AttributeError):
         raise CodexLoginError("The dedicated Codex home needs a managed ChatGPT sign-in.") from None
-    return _Login(token, expiry)
+    account = auth["tokens"].get("account_id")
+    return _Login(token, expiry, account if isinstance(account, str) else None)
 
 
 @contextmanager
@@ -157,14 +159,14 @@ def _refresh_with_codex(home: Path, codex: str) -> None:
                 process.kill()
 
 
-def ensure_codex_login(
+def _current_login(
     home: Path,
     *,
     codex: str = "codex",
     minimum_validity: int = MIN_VALIDITY_SECONDS,
     force: bool = False,
-) -> bool:
-    """Refresh a dedicated login when needed and report whether it was refreshed."""
+    rejected_access: str | None = None,
+) -> tuple[_Login, bool]:
     if not home.is_absolute() or not home.is_dir() or home.is_symlink() or minimum_validity < 0:
         raise CodexLoginError(
             "Set an absolute, dedicated Codex login directory and valid lifetime."
@@ -172,8 +174,12 @@ def ensure_codex_login(
     try:
         with _lock_home(home):
             previous = _read_login(home)
-            if not force and previous.expires_at - time.time() > minimum_validity:
-                return False
+            if (
+                not force
+                and previous.access_token != rejected_access
+                and previous.expires_at - time.time() > minimum_validity
+            ):
+                return previous, False
             _refresh_with_codex(home, codex)
             current = _read_login(home)
             if (
@@ -185,7 +191,33 @@ def ensure_codex_login(
         raise CodexLoginError(
             "Could not run the managed Codex login refresh in its dedicated home."
         ) from None
-    return True
+    return current, True
+
+
+def ensure_codex_login(
+    home: Path,
+    *,
+    codex: str = "codex",
+    minimum_validity: int = MIN_VALIDITY_SECONDS,
+    force: bool = False,
+) -> bool:
+    """Refresh a dedicated login when needed and report whether it was refreshed."""
+    return _current_login(home, codex=codex, minimum_validity=minimum_validity, force=force)[1]
+
+
+@dataclass(frozen=True)
+class CodexAccess:
+    """Provider credentials for the trusted gateway and never the task sandbox."""
+
+    access_token: str = field(repr=False)
+    account_id: str = field(repr=False)
+
+
+def read_codex_access(home: Path, *, rejected_access: str | None = None) -> CodexAccess:
+    login, _ = _current_login(home, rejected_access=rejected_access)
+    if not login.account_id:
+        raise CodexLoginError("The dedicated Codex login has no ChatGPT account identifier.")
+    return CodexAccess(login.access_token, login.account_id)
 
 
 def main() -> int:

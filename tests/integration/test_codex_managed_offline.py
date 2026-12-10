@@ -1,0 +1,104 @@
+"""Exercise the actual executor and Codex CLI through a disconnected task gateway."""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+from dataclasses import replace
+from pathlib import Path
+
+from sandbox.capability import FileSystemAccessPolicy, NetworkEgressPolicy, SandboxCapabilityGrant
+from sandbox.native_agent_executor import (
+    DockerNativeAgentExecutor,
+    native_executor_workspace_handle,
+)
+from sandbox.provider_bootstrap import ProviderBootstrap
+from sandbox.secrets import SecretRegistry, SecretResolver
+from sandbox.trusted_context import TrustedSandboxExecutionContext
+from tests.integration.codex_managed_fake_gateway import MODEL, OUTPUT, save_login
+
+
+class _OfflineExecutor(DockerNativeAgentExecutor):
+    def _docker(self, command: list[str], *, timeout: int = 30) -> subprocess.CompletedProcess[str]:
+        if command[:2] == ["network", "connect"]:
+            assert command[2] == "bridge"
+            # Leave the real task gateway on its --internal network.
+            return subprocess.CompletedProcess(command, 0, "", "")
+        if command[-1] == "sandbox.codex_gateway":
+            command = [*command[:-1], "tests.integration.codex_managed_fake_gateway"]
+        return super()._docker(command, timeout=timeout)
+
+
+def _exercise(tmp_path: Path, image: str, *, cancel: bool) -> None:
+    tmp_path.mkdir()
+    workspace = tmp_path / "workspace"
+    repo = workspace / "repo"
+    repo.mkdir(parents=True)
+    home = tmp_path / "dedicated-login"
+    home.mkdir(mode=0o700)
+    save_login(home, "initial")
+    artifacts = workspace / ".code-agent" / "artifacts"
+    task_id = "offline-codex-proof"
+    request = native_executor_workspace_handle(
+        workspace_path=workspace, repo_path=repo, task_id=task_id
+    )
+    context = TrustedSandboxExecutionContext(
+        grant=SandboxCapabilityGrant(
+            network=NetworkEgressPolicy.ALLOWLISTED_HOSTS,
+            filesystem=FileSystemAccessPolicy.READ_ONLY,
+            allowed_egress_hosts=("chatgpt.com",),
+        ),
+        task_id=task_id,
+        secret_resolver=SecretResolver(SecretRegistry(), env={}),
+        provider_bootstrap=ProviderBootstrap([], {}, {}, ()),
+    )
+    command = [
+        "/bin/sh",
+        "-ec",
+        "test ! -e /run/code-agent/codex-login && test ! -e /run/code-agent/codex-lease && "
+        'test ! -e "$CODEX_HOME/auth.json" && exec codex exec --skip-git-repo-check '
+        '--sandbox read-only --color never --ephemeral --json -m "$1" -',
+        "managed-codex-test",
+        MODEL,
+    ]
+    if cancel:
+        command = ["/bin/sh", "-c", "sleep 60"]
+    result = _OfflineExecutor(image=image).run(
+        command=command,
+        prompt=None if cancel else "Return the offline marker.",
+        workspace=request,
+        artifact_root=artifacts,
+        environment={},
+        timeout_seconds=45,
+        scratch_namespace=None,
+        cancel_requested=lambda: cancel,
+        redactor=None,
+        context=replace(context, managed_codex_home=home, codex_model=MODEL),
+    )
+
+    manifest = json.loads(result.manifest_path.read_text())
+    assert manifest["network_policy"] == "private_codex_gateway"
+    assert manifest["provider_auth_scope"] == "renewable_task_lease"
+    assert manifest["cleanup"] == "removed", manifest["cleanup"]
+    assert not list(tmp_path.glob(".codex-lease-*"))
+    if cancel:
+        assert result.termination_reason == "cancelled"
+        assert ".initial" in (home / "auth.json").read_text()
+    else:
+        assert result.completed.returncode == 0, result.completed.stderr
+        assert OUTPUT in result.completed.stdout
+        assert ".renewed" in (home / "auth.json").read_text()
+
+
+def main() -> None:
+    root = Path(os.environ["CODE_AGENT_CODEX_OFFLINE_WORKSPACE"])
+    image = os.environ["CODE_AGENT_CODEX_OFFLINE_IMAGE"]
+    _exercise(root / "success", image, cancel=False)
+    print("PASS: real Codex CLI used the private gateway and recovered from a synthetic OAuth 401.")
+    _exercise(root / "cancel", image, cancel=True)
+    print("PASS: cancellation revoked the lease and cleaned up the disposable Docker network.")
+
+
+if __name__ == "__main__":
+    main()

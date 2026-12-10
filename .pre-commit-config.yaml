@@ -7,10 +7,10 @@ repos:
       - id: end-of-file-fixer
       - id: check-merge-conflict
       - id: check-yaml
-        exclude: ^docker-compose\.codex-only\.yml$
+        exclude: ^docker-compose\.codex-(only|managed)\.yml$
       - id: check-yaml
-        name: Check Codex-only Compose override YAML syntax
-        files: ^docker-compose\.codex-only\.yml$
+        name: Check Codex Compose override YAML syntax
+        files: ^docker-compose\.codex-(only|managed)\.yml$
         args: [--unsafe]
       - id: check-json
       - id: check-toml
@@ -33,7 +33,7 @@ repos:
       - id: check-compose-spec
         # Docker Compose validates the !override tag in the Compose contract tests.
 
-        exclude: ^docker-compose\.codex-only\.yml$
+        exclude: ^docker-compose\.codex-(only|managed)\.yml$
   - repo: local
     hooks:
       - id: validate-pre-commit-config

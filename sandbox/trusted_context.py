@@ -8,6 +8,7 @@ DTOs to ensure it cannot leak into persistence, traces, or unhardened paths.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from pathlib import Path
 
 from sandbox.capability import SandboxCapabilityGrant
 from sandbox.provider_bootstrap import ProviderBootstrap
@@ -28,3 +29,5 @@ class TrustedSandboxExecutionContext:
     task_id: str
     secret_resolver: SecretResolver = field(repr=False)
     provider_bootstrap: ProviderBootstrap = field(repr=False)
+    managed_codex_home: Path | None = field(default=None, repr=False)
+    codex_model: str | None = None

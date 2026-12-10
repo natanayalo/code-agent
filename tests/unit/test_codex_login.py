@@ -72,3 +72,20 @@ def test_invalid_profile_fails_without_refresh(tmp_path, monkeypatch, content):
     monkeypatch.setattr(codex_login, "_refresh_with_codex", unexpected_refresh)
     with pytest.raises(codex_login.CodexLoginError, match="managed ChatGPT sign-in"):
         codex_login.ensure_codex_login(tmp_path)
+
+
+def test_access_only_gateway_reuses_a_rotation_made_by_another_gateway(tmp_path, monkeypatch):
+    _write_login(tmp_path, int(codex_login.time.time()) + 7200, "current")
+    file = tmp_path / "auth.json"
+    state = json.loads(file.read_text())
+    state["tokens"]["account_id"] = "account-example"
+    file.write_text(json.dumps(state))
+
+    def unexpected_refresh(*_args):
+        pytest.fail("A rejected token that has already been rotated must not be refreshed twice")
+
+    monkeypatch.setattr(codex_login, "_refresh_with_codex", unexpected_refresh)
+    access = codex_login.read_codex_access(tmp_path, rejected_access="older-token")
+    assert access.account_id == "account-example"
+    assert access.access_token.endswith(".current")
+    assert access.access_token not in repr(access)

@@ -1,0 +1,19 @@
+# Apply after docker-compose.yml and docker-compose.codex-only.yml.
+# The trusted worker binds the protected login directly into its private gateway.
+services:
+  worker:
+    environment:
+      CODE_AGENT_CODEX_RUNTIME_MODE: native_agent
+      CODE_AGENT_CODEX_MANAGED_LOGIN_DIR: ${CODE_AGENT_CODEX_MANAGED_LOGIN_DIR:?Set the dedicated Docker-daemon-visible Codex login directory}
+      GH_TOKEN: ""
+    volumes: !override
+      - type: bind
+        source: ${CODE_AGENT_ISOLATED_DOCKER_SOCKET:?Set the approved pilot engine socket}
+        target: /var/run/docker.sock
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${CODE_AGENT_WORKSPACE_ROOT:?Set the approved workspace root}
+        target: ${CODE_AGENT_WORKSPACE_ROOT:?Set the approved workspace root}
+        bind:
+          create_host_path: false

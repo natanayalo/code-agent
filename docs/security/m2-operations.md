@@ -49,6 +49,26 @@ commands from the approved WSL distribution and keep paths Docker-readable.
    user's unrelated token. Metadata validation was unavailable without deployment
    credentials. Maintain the existing reference/scoped-grant mechanism.
 
+### Managed Codex pilot
+
+Apply `docker-compose.codex-managed.yml` after the base and Codex-only
+overrides. Set `CODE_AGENT_CODEX_MANAGED_LOGIN_DIR` to the absolute,
+Docker-daemon-visible path of the dedicated ChatGPT login. The managed overlay
+replaces the worker's auth bind. The worker binds the protected directory into
+a private gateway container for each Codex invocation. Use one operating
+environment to manage that login and avoid concurrent manual rotations.
+
+The worker renews the gateway lease halfway into each 30-minute interval
+while the invocation is running. Completion, cancellation and timeout revoke
+the lease and clean up its gateway. If the worker disappears, the gateway
+stops authorizing requests at the lease deadline. A task can reach only its
+private Responses endpoint. The gateway holds the provider credentials and
+refreshes its OAuth login as needed or once after an upstream 401.
+
+To roll back to the read-only bridge, stop the drained pilot worker before
+removing the managed override. Preserve the dedicated login so the operator
+can restart the pilot without repeating sign-in.
+
 ## Reviewable activation package
 
 Before any live action, record exact candidate commit, built image IDs/digests,
