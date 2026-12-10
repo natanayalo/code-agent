@@ -1,0 +1,37 @@
+# Apply after docker-compose.yml on the approved isolated Code Agent engine.
+x-codex-only-environment: &codex-only-environment
+  CODE_AGENT_ANTIGRAVITY_CLI_BIN: ""
+  CODE_AGENT_ANTIGRAVITY_MODEL: ""
+  CODE_AGENT_ANTIGRAVITY_REASONING_EFFORT: ""
+  CODE_AGENT_ANTIGRAVITY_TIMEOUT_SECONDS: ""
+  CODE_AGENT_ANTIGRAVITY_NATIVE_SANDBOX_ENABLED: ""
+  CODE_AGENT_ANTIGRAVITY_TOOL_PERMISSION: ""
+  CODE_AGENT_ANTIGRAVITY_ARTIFACT_REVIEW_POLICY: ""
+  CODE_AGENT_ANTIGRAVITY_AUTH_DIR: ""
+  CODE_AGENT_GEMINI_CLI_BIN: ""
+  CODE_AGENT_GEMINI_MODEL: ""
+  CODE_AGENT_GEMINI_TIMEOUT_SECONDS: ""
+  CODE_AGENT_OPENROUTER_ENABLED: "0"
+  OPENROUTER_API_KEY: ""
+services:
+  api:
+    environment: *codex-only-environment
+  worker:
+    environment: *codex-only-environment
+    volumes: !override
+      - type: bind
+        source: ${CODE_AGENT_ISOLATED_DOCKER_SOCKET:?Set the approved isolated engine socket}
+        target: /var/run/docker.sock
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${CODE_AGENT_CODEX_AUTH_DIR:?Set CODE_AGENT_CODEX_AUTH_DIR on the isolated engine host}/auth.json
+        target: /root/.codex/auth.json
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${CODE_AGENT_WORKSPACE_ROOT:?Set the workspace root on the isolated engine host}
+        target: ${CODE_AGENT_WORKSPACE_ROOT:?Set the workspace root on the isolated engine host}
+        bind:
+          create_host_path: false
