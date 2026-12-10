@@ -199,6 +199,14 @@ or expose the internal tool registry wholesale.
 
 ### M32-6 — Confirmed write activation
 
+- For a Codex-only pilot, apply [the worker override](../docker-compose.codex-only.yml)
+  after `docker-compose.yml` on the approved isolated engine. Set
+  `CODE_AGENT_ISOLATED_DOCKER_SOCKET`, `CODE_AGENT_CODEX_AUTH_DIR`, and
+  `CODE_AGENT_WORKSPACE_ROOT` to existing paths on that engine's host. The
+  socket grants authority over that daemon, so verify its isolation before
+  worker startup. The base Compose file still interpolates
+  `CODE_AGENT_ANTIGRAVITY_AUTH_DIR` and `NGROK_AUTHTOKEN`. Use transient
+  placeholders for this pilot and keep the tunnel profile disabled.
 - After M32-5 acceptance and operator approval, replace the token with one adding
   submit/cancel scopes and expand `tools.include` to the four bridge tools.
   Keep repository restrictions unchanged unless explicitly approved separately.

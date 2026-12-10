@@ -21,6 +21,7 @@ from apps.api.mcp_security import (
 ROOT = Path(__file__).resolve().parents[2]
 BASE_COMPOSE = ROOT / "docker-compose.yml"
 BRIDGE_COMPOSE = ROOT / "docker-compose.bridge.yml"
+CODEX_ONLY_COMPOSE = ROOT / "docker-compose.codex-only.yml"
 NGINX_CONF = ROOT / "deploy/telegram/nginx.conf"
 
 _COMPOSE_DUMMY_ENV: dict[str, str] = {
@@ -40,7 +41,9 @@ def _load_yaml(path: Path) -> dict[str, Any]:
     return loaded
 
 
-def _render_merged_compose(extra_env: dict[str, str] | None = None) -> dict[str, Any] | None:
+def _render_merged_compose(
+    extra_env: dict[str, str] | None = None, *, overrides: tuple[Path, ...] = ()
+) -> dict[str, Any] | None:
     if shutil.which("docker") is None:
         return None
     env = {**os.environ, **_COMPOSE_DUMMY_ENV, **(extra_env or {})}
@@ -53,16 +56,16 @@ def _render_merged_compose(extra_env: dict[str, str] | None = None) -> dict[str,
     )
     if probe.returncode != 0:
         return None
+    compose_files = [
+        part for path in (BASE_COMPOSE, BRIDGE_COMPOSE, *overrides) for part in ("-f", str(path))
+    ]
     result = subprocess.run(
         [
             "docker",
             "compose",
             "--env-file",
             os.devnull,
-            "-f",
-            str(BASE_COMPOSE),
-            "-f",
-            str(BRIDGE_COMPOSE),
+            *compose_files,
             "--profile",
             "tunnel",
             "--profile",
@@ -75,7 +78,7 @@ def _render_merged_compose(extra_env: dict[str, str] | None = None) -> dict[str,
         text=True,
         timeout=60,
     )
-    assert result.returncode == 0, (result.stdout, result.stderr)
+    assert result.returncode == 0, "Docker Compose rejected the merged configuration"
     rendered = yaml.safe_load(result.stdout)
     assert isinstance(rendered, dict)
     return rendered
@@ -169,6 +172,52 @@ def test_merged_compose_preserves_m2_loopback_ports_and_isolation() -> None:
     assert rendered_networks["code_agent_hermes_bridge"]["name"] == "code_agent_hermes_bridge"
     assert rendered_networks["code_agent_hermes_bridge"]["internal"] is True
     assert rendered_networks["telegram-upstream"]["internal"] is True
+
+
+def test_codex_only_override_requires_an_explicit_socket_and_workspace() -> None:
+    override = yaml.load(CODEX_ONLY_COMPOSE.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+    assert set(override["services"]) == {"api", "worker"}
+    mounts = {mount["target"]: mount for mount in override["services"]["worker"]["volumes"]}
+    assert mounts["/var/run/docker.sock"]["source"].startswith(
+        "${CODE_AGENT_ISOLATED_DOCKER_SOCKET:?"
+    )
+    assert any(target.startswith("${CODE_AGENT_WORKSPACE_ROOT:?") for target in mounts)
+
+
+def test_codex_only_compose_keeps_only_the_approved_worker_mounts() -> None:
+    from apps.api.task_service_factory import ANTIGRAVITY_CONFIG_ENV_VARS, GEMINI_CONFIG_ENV_VARS
+
+    socket = "/run/code-agent-pilot/docker.sock"
+    workspace = "/var/lib/code-agent-pilot/workspaces"
+    baseline = _render_merged_compose()
+    rendered = _render_merged_compose(
+        {"CODE_AGENT_ISOLATED_DOCKER_SOCKET": socket, "CODE_AGENT_WORKSPACE_ROOT": workspace},
+        overrides=(CODEX_ONLY_COMPOSE,),
+    )
+    if rendered is None or baseline is None:
+        pytest.skip("docker compose CLI is unavailable in this environment")
+
+    before, after = baseline["services"], rendered["services"]
+    assert set(before) == set(after)
+    assert all(before[name] == after[name] for name in before.keys() - {"api", "worker"})
+    assert baseline["networks"] == rendered["networks"]
+    for name in ("api", "worker"):
+        assert before[name].get("ports") == after[name].get("ports")
+        assert before[name]["networks"] == after[name]["networks"]
+        environment = after[name]["environment"]
+        assert not any(
+            environment.get(key) for key in (*ANTIGRAVITY_CONFIG_ENV_VARS, *GEMINI_CONFIG_ENV_VARS)
+        )
+        assert not environment.get("OPENROUTER_API_KEY")
+
+    assert after["worker"]["environment"]["CODE_AGENT_WORKSPACE_ROOT"] == workspace
+    mounts = {mount["target"]: mount for mount in after["worker"]["volumes"]}
+    assert set(mounts) == {"/var/run/docker.sock", "/root/.codex/auth.json", workspace}
+    assert mounts["/var/run/docker.sock"]["source"] == socket
+    assert mounts["/root/.codex/auth.json"]["source"] == "/tmp/synthetic-codex/auth.json"
+    assert mounts["/root/.codex/auth.json"]["read_only"] is True
+    assert mounts[workspace]["source"] == workspace
+    assert all(mount["bind"]["create_host_path"] is False for mount in mounts.values())
 
 
 def test_nginx_ingress_exposes_no_mcp_or_bridge_route() -> None:
