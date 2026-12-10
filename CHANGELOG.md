@@ -7,6 +7,8 @@ completed-task ledger; keep completed work here instead.
 
 ### Added
 
+- Feat(deployment): add an isolated Codex-only worker override ([#501](https://github.com/natanayalo/code-agent/pull/501))
+
 - Feat: add attributed task submission and cancellation commands (M32-3) ([#496](https://github.com/natanayalo/code-agent/pull/496))
 
 - Feat: add safe task observation bridge views (M32-2) ([#494](https://github.com/natanayalo/code-agent/pull/494))
