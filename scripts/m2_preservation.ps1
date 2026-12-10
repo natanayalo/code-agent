@@ -12,13 +12,17 @@ function Get-M2Baseline {
         $item = (docker inspect $containerId | ConvertFrom-Json)[0]
         if ($LASTEXITCODE -ne 0) { throw 'Container metadata inspection failed' }
         if ($item.Config.Labels.'code-agent.m2.owner' -eq 'security-validation') { continue }
-        $hasher = [System.Security.Cryptography.SHA256]::Create()
         $configuration = [ordered]@{
             config = $item.Config
             host = $item.HostConfig
             mounts = $item.Mounts
         } | ConvertTo-Json -Depth 40 -Compress
-        $digest = [Convert]::ToHexString($hasher.ComputeHash([Text.Encoding]::UTF8.GetBytes($configuration)))
+        $hasher = [System.Security.Cryptography.SHA256]::Create()
+        try {
+            $digest = ([BitConverter]::ToString($hasher.ComputeHash([Text.Encoding]::UTF8.GetBytes($configuration)))).Replace('-', '')
+        } finally {
+            $hasher.Dispose()
+        }
         $items += [pscustomobject]@{
             name = $item.Name
             id = $item.Id
