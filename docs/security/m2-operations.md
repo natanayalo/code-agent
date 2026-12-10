@@ -58,6 +58,10 @@ replaces the worker's auth bind. The worker binds the protected directory into
 a private gateway container for each Codex invocation. Use one operating
 environment to manage that login and avoid concurrent manual rotations.
 
+Use a Docker-owned Linux workspace volume so the worker can assign task
+files to UID 65532. Mount it at the daemon-visible volume path in the
+worker so its sibling task containers can bind the same paths.
+
 The worker renews the gateway lease halfway into each 30-minute interval
 while the invocation is running. Completion, cancellation and timeout revoke
 the lease and clean up its gateway. If the worker disappears, the gateway
