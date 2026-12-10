@@ -139,6 +139,8 @@ completed-task ledger; keep completed work here instead.
 
 ### Changed
 
+- Connect managed Codex OAuth through renewable task leases ([#502](https://github.com/natanayalo/code-agent/pull/502))
+
 - [M29] Add mutation cohort reconciliation gate ([#416](https://github.com/natanayalo/code-agent/pull/416))
 
 - M29: publish Wave 4 investigation evidence ([#410](https://github.com/natanayalo/code-agent/pull/410))
