@@ -219,6 +219,8 @@ completed-task ledger; keep completed work here instead.
 
 ### Documentation
 
+- Docs(bridge): record M32-5 live verification ([#500](https://github.com/natanayalo/code-agent/pull/500))
+
 - Docs: sync M32-0 repository gate status after PR 430 splits ([#490](https://github.com/natanayalo/code-agent/pull/490))
 
 - Docs: reconcile PR 430 ownership and preserved evidence (PR #430 split H) ([#486](https://github.com/natanayalo/code-agent/pull/486))
