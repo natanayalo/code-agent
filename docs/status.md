@@ -1,7 +1,7 @@
 # Status
 
-Planning snapshot: **2026-12-09**. This describes repository capabilities and
-tracked work, not the health or activation state of a deployed instance.
+Planning snapshot **2026-12-10**. This records repository capabilities, tracked
+work, and dated deployment evidence.
 
 ## Current phase
 
@@ -9,9 +9,9 @@ tracked work, not the health or activation state of a deployed instance.
 **M31 — Proactive Operations and Safe Scheduled Work** is the only active
 milestone. M25.6, M26, M28, M28.5, M29, and M30 are complete.
 
-**M32 — Code Agent Bridge** is planned next in the
-[ordered bridge plan](m32_code_agent_bridge.md). It does not activate Hermes
-access or close M31; Local-hosting M2 security readiness gates live integration.
+**M32 — Code Agent Bridge** has a verified read-only deployment for Hermes
+`local_private`. The [ordered bridge plan](m32_code_agent_bridge.md) defines
+the separate M32-6 gates for confirmed writes and worker activation.
 
 M31 already includes the qualified Temporal compatibility baseline, weekly
 read-only dependency reviews and management API, read-only operations dashboard,
@@ -83,39 +83,48 @@ reconciliation, and supported read-only schedules are idempotent, inspectable,
 cancellable, and leave terminal evidence. Each remaining slice must add its
 required tests and operator documentation before being marked complete.
 
-### M32 planned implementation queue
+### M32 implementation and deployment
 
 Execute one focused slice/PR at a time using the
 [M32 acceptance contracts](m32_code_agent_bridge.md#ordered-execution-slices).
-M32-0's repository gate precedes synthetic bridge development; its live evidence
-and explicit activation approval must also pass before M32-5. Existing M31
-schedules do not require a new scheduler or schedule access in this bridge.
+M32-0 established the repository gate for synthetic bridge development and
+the live evidence requirements for M32-5. M31 schedules remain managed through
+Code Agent.
 
 | Order | Slice | Status | Completion condition |
 | --- | --- | --- | --- |
-| 0 | M32-0: M2 readiness reconciliation | Repository gate complete | [PR #430](https://github.com/natanayalo/code-agent/pull/430) splits A–H merged into `master` via PRs #479–#486 (including `docs/security/m2-*.md` and `docs/pr430-split-plan.md`), unblocking synthetic `M32-1`–`M32-4` development; live activation, real provider refresh, and rollback gates remain open before `M32-5`. |
+| 0 | M32-0: M2 readiness reconciliation | Repository gate complete | [PR #430](https://github.com/natanayalo/code-agent/pull/430) splits A–H merged via PRs #479–#486. Stage 1 live evidence is recorded under M32-5. Provider refresh and worker/sandbox verification remain M32-6 prerequisites. |
 | 1 | M32-1: Scoped client tokens | Complete ([PR #493](https://github.com/natanayalo/code-agent/pull/493)) | Operator-only token lifecycle; expiring, revocable, repository-scoped bearer access. |
 | 2 | M32-2: Safe task observation | Complete ([PR #494](https://github.com/natanayalo/code-agent/pull/494)) | Versioned sanitized task views (`GET /bridge/tasks`, `GET /bridge/tasks/{task_id}`) with server-side repository filtering, `Asia/Jerusalem` `"today"` UTC intervals, and untrusted-prose redaction. |
 | 3 | M32-3: Attributed task commands | Complete ([PR #496](https://github.com/natanayalo/code-agent/pull/496)) | Atomic, attributed (`created_by_client_id`), idempotent scout/coding submissions (`POST /bridge/tasks`) and own-client cancellation (`POST /bridge/tasks/{task_id}/cancel`). |
 | 4 | M32-4: MCP facade | Complete ([PR #497](https://github.com/natanayalo/code-agent/pull/497)) | Four scope-filtered tools (`list_tasks`, `get_task`, `submit_task`, `cancel_task`) over authenticated stateless Streamable HTTP `/mcp` with JSON responses, Host/Origin checks, and pinned-client tests. |
-| 5 | M32-5: Hermes read-only integration | Repo prep ready for review (`feat/m32-5-bridge-compose`); live activation approval-gated | Opt-in private bridge Compose override (`docker-compose.bridge.yml`, `code_agent_hermes_bridge`, alias `code-agent-api`) and invariant tests prepared; live activation remains gated on approved M2 activation and existing local Telegram chat read-only verification. |
-| 6 | M32-6: Confirmed write activation | Planned / approval-gated | Approved scope expansion; every submit/cancel confirmed; execution approvals remain with Code Agent. |
+| 5 | M32-5: Hermes read-only integration | Complete and verified live on 2026-12-10 | The internal bridge connects only `hermes-local` and the Code Agent API. The `hermes-assistant` token grants `tasks:read` for `dummy`, and MCP exposes `list_tasks` and `get_task`. [Code Agent PR #498](https://github.com/natanayalo/code-agent/pull/498), [Hermes bridge PR #33](https://github.com/natanayalo/hermes-local/pull/33), [boundary verifier PR #34](https://github.com/natanayalo/hermes-local/pull/34), [image pin PR #35](https://github.com/natanayalo/hermes-local/pull/35). |
+| 6 | M32-6: Confirmed write activation | Planned and approval-gated | Approve target repositories and a worker provider, complete remaining worker/sandbox checks, and require confirmation for every submit or cancel. Execution approvals stay in Code Agent. |
 
-No M32 implementation or runtime activation is claimed by adding this queue.
-Create/link each issue or PR when its slice is selected; scope and acceptance
-remain in the bridge plan until then.
+M32-5 live verification on 2026-12-10:
+
+- API, Postgres, and Temporal passed Stage 1 checks. Execution readiness
+  returned HTTP 503 because the worker and dispatcher were intentionally off.
+- The private Telegram chat returned the synthetic failed task, denied an
+  ungranted repo, and refused cancellation. The API applied the Jerusalem
+  date filter correctly. The model mislabeled a UTC timestamp as local time
+  and gave an inaccurate explanation for the harmless nil-UUID cancellation test.
+- The revoked token returned HTTP 401 on the first request after rotation.
+  The replacement returned MCP HTTP 200 with the same read-only grants and
+  expiry. Docker boundaries and the 22-container preservation receipt passed
+  after the reload. The receipt is stored locally as
+  `artifacts/m2-preservation-post-hermes-2026-12-10.json`.
 
 ### Maintenance and approval lane
 
 | Item | Status | Next action |
 | --- | --- | --- |
-| [Security closeout, PR #430](https://github.com/natanayalo/code-agent/pull/430) | Closed / splits merged; live gates open | PR #430 was superseded by splits A–H (merged via PRs #479–#486); live activation, real provider refresh, and rollback gates in [M2 closeout](security/m2-closeout.md) remain open before `M32-5`. |
-| [OPS-1: Dependency PR triage](https://github.com/natanayalo/code-agent/issues/455) | Ready to scope | Review current advisories/CI and record a disposition per update; requalify Temporal compatibility before any SDK update. |
+| [Security closeout, PR #430](https://github.com/natanayalo/code-agent/pull/430) | Closed and splits merged | PRs #479–#486 superseded PR #430. Remaining provider and worker/sandbox checks in [M2 closeout](security/m2-closeout.md) gate M32-6. |
+| [OPS-1: Dependency PR triage](https://github.com/natanayalo/code-agent/issues/455) | Triage complete | [PR #495](https://github.com/natanayalo/code-agent/pull/495) merged. The 2026-12-10 check found zero open runtime advisories and zero open Dependabot PRs. Issue #455 remains open for tracking. Requalify Temporal compatibility before an SDK update. |
 | [OPS-2: Required compatibility check](https://github.com/natanayalo/code-agent/issues/457) | External follow-up | Inspect current branch rules; the workflow alone does not prove enforcement. Obtain explicit approval for any setting change. |
 
-As of this snapshot, 5 dependency PRs remain open. Their inventory and
-validation/disposition checklist live in the dependency-triage issue; refresh
-that inventory when triaging rather than treating this count as live state.
+The dependency-triage issue contains the inventory and disposition checklist
+for future advisory reviews.
 
 ### Evidence-gated follow-up
 
