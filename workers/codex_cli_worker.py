@@ -329,6 +329,19 @@ class CodexCliWorker(CodexCliWorkerNativeMixin, Worker):
         cancel_token: Callable[[], bool] | None,
     ) -> tuple[WorkerResult, DockerSandboxContainer | None, ShellSessionProtocol | None]:
         runtime_mode = self._resolve_runtime_mode(request)
+        if (
+            self._managed_codex_login_home() is not None
+            and runtime_mode != WorkerRuntimeMode.NATIVE_AGENT
+        ):
+            return (
+                WorkerResult(
+                    status="error",
+                    summary="Managed ChatGPT authentication requires the native Codex runtime.",
+                    failure_kind="sandbox_infra",
+                ),
+                None,
+                None,
+            )
         if runtime_mode == WorkerRuntimeMode.TOOL_LOOP:
             logger.warning(
                 "Codex tool_loop runtime mode is deprecated. "

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
@@ -268,6 +269,12 @@ class CodexCliWorkerNativeMixin:
             "CodexCliWorker", runtime_mode, ["native_agent", "tool_loop"]
         )
 
+    def _managed_codex_login_home(self) -> Path | None:
+        from sandbox.codex_lease import MANAGED_CODEX_HOME_ENV
+
+        value = os.environ.get(MANAGED_CODEX_HOME_ENV, "").strip()
+        return Path(value) if value else None
+
     def _build_native_command(
         self,
         *,
@@ -340,7 +347,7 @@ class CodexCliWorkerNativeMixin:
             str(workspace.repo_path),
         ]
         command.extend(build_codex_model_cli_args(model_config))
-        if profile:
+        if profile and self._managed_codex_login_home() is None:
             command.extend(["--profile", str(profile)])
         if output_schema_path:
             command.extend(["--output-schema", str(output_schema_path)])
@@ -471,6 +478,7 @@ class CodexCliWorkerNativeMixin:
             validate_grant_for_execution,
         )
         from sandbox.provider_bootstrap import (
+            ProviderBootstrap,
             ProviderBootstrapLoader,
             resolve_codex_provider_dir,
         )
@@ -501,15 +509,17 @@ class CodexCliWorkerNativeMixin:
             _is_openai_api_key_secret(registry.get(ref.name, task_id=task_id))
             for ref in request.secret_refs or ()
         )
-        provider_dir = resolve_codex_provider_dir(
-            adapter_env=getattr(getattr(self, "runtime_adapter", None), "env", None),
-            required_file=None if has_api_key else "auth.json",
-        )
-        bootstrap = ProviderBootstrapLoader.load(
-            provider_dir,
-            provider="codex",
-            has_api_key=has_api_key,
-        )
+        managed_home = self._managed_codex_login_home()
+        if managed_home is None:
+            provider_dir = resolve_codex_provider_dir(
+                adapter_env=getattr(getattr(self, "runtime_adapter", None), "env", None),
+                required_file=None if has_api_key else "auth.json",
+            )
+            bootstrap = ProviderBootstrapLoader.load(
+                provider_dir, provider="codex", has_api_key=has_api_key
+            )
+        else:
+            bootstrap = ProviderBootstrap([], {}, {}, ())
         for d in bootstrap.definitions:
             if d.name not in registry:
                 registry.register(d)
@@ -517,9 +527,14 @@ class CodexCliWorkerNativeMixin:
         sandbox_refs: list[SecretRef] = []
         for ref in request.secret_refs or ():
             definition = registry.get(ref.name, task_id=task_id)
-            if definition and definition.exposure_policy in (
-                SecretExposurePolicy.SANDBOX_ENV,
-                SecretExposurePolicy.SANDBOX_FILE,
+            if (
+                definition
+                and definition.exposure_policy
+                in (
+                    SecretExposurePolicy.SANDBOX_ENV,
+                    SecretExposurePolicy.SANDBOX_FILE,
+                )
+                and (managed_home is None or definition.required_scope != SecretScope.PROVIDER_AUTH)
             ):
                 sandbox_refs.append(ref)
 
@@ -532,17 +547,20 @@ class CodexCliWorkerNativeMixin:
         )
         from sandbox.provider_hosts import CODEX_API_KEY_HOSTS, CODEX_CHATGPT_HOSTS
 
-        allowed_hosts = CODEX_API_KEY_HOSTS if has_api_key else CODEX_CHATGPT_HOSTS
+        allowed_hosts = (
+            CODEX_API_KEY_HOSTS if has_api_key and managed_home is None else CODEX_CHATGPT_HOSTS
+        )
 
+        secret_scopes = {SecretScope.GIT_PUSH, SecretScope.CUSTOM}
+        if managed_home is None:
+            secret_scopes.add(SecretScope.PROVIDER_AUTH)
         grant = CapabilityGrantFactory(registry).create_grant(
             network=NetworkEgressPolicy.ALLOWLISTED_HOSTS,
             filesystem=FileSystemAccessPolicy.READ_ONLY
             if request.read_only
             else FileSystemAccessPolicy.WORKSPACE_WRITE,
             allowed_secret_refs=tuple(sandbox_refs),
-            granted_secret_scopes=frozenset(
-                [SecretScope.PROVIDER_AUTH, SecretScope.GIT_PUSH, SecretScope.CUSTOM]
-            ),
+            granted_secret_scopes=frozenset(secret_scopes),
             allowed_egress_hosts=allowed_hosts,
         )
 
@@ -566,7 +584,12 @@ class CodexCliWorkerNativeMixin:
             redactor.register(resolved.reveal_secret_value())
 
         context = TrustedSandboxExecutionContext(
-            grant=grant, task_id=task_id, secret_resolver=resolver, provider_bootstrap=bootstrap
+            grant=grant,
+            task_id=task_id,
+            secret_resolver=resolver,
+            provider_bootstrap=bootstrap,
+            managed_codex_home=managed_home,
+            codex_model=sandbox_metadata["model"] if managed_home is not None else None,
         )
 
         run_request = NativeAgentRunRequest(

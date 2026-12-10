@@ -49,6 +49,30 @@ commands from the approved WSL distribution and keep paths Docker-readable.
    user's unrelated token. Metadata validation was unavailable without deployment
    credentials. Maintain the existing reference/scoped-grant mechanism.
 
+### Managed Codex pilot
+
+Apply `docker-compose.codex-managed.yml` after the base and Codex-only
+overrides. Set `CODE_AGENT_CODEX_MANAGED_LOGIN_DIR` to the absolute,
+Docker-daemon-visible path of the dedicated ChatGPT login. The managed overlay
+replaces the worker's auth bind. The worker binds the protected directory into
+a private gateway container for each Codex invocation. Use one operating
+environment to manage that login and avoid concurrent manual rotations.
+
+Use a Docker-owned Linux workspace volume so the worker can assign task
+files to UID 65532. Mount it at the daemon-visible volume path in the
+worker so its sibling task containers can bind the same paths.
+
+The worker renews the gateway lease halfway into each 30-minute interval
+while the invocation is running. Completion, cancellation and timeout revoke
+the lease and clean up its gateway. If the worker disappears, the gateway
+stops authorizing requests at the lease deadline. A task can reach only its
+private Responses endpoint. The gateway holds the provider credentials and
+refreshes its OAuth login as needed or once after an upstream 401.
+
+To roll back to the read-only bridge, stop the drained pilot worker before
+removing the managed override. Preserve the dedicated login so the operator
+can restart the pilot without repeating sign-in.
+
 ## Reviewable activation package
 
 Before any live action, record exact candidate commit, built image IDs/digests,
@@ -106,6 +130,14 @@ existing Compose project and database before running migrations or startup.
 - Verify provider login and token refresh with each intended provider/runtime in
   the disposable deployment. Test writable caches and read-only auth separately.
   A failed refresh blocks activation until a concrete reviewed solution exists.
+
+  For a dedicated ChatGPT subscription login, run
+  `python -m sandbox.codex_login --auth-dir <private-pilot-home>` in the trusted
+  credential owner. It checks the remaining access-token lifetime and asks the
+  Codex app server to refresh and persist the managed login when 30 minutes or
+  less remain. Use `--force` for the preflight proof. Keep this directory and its
+  refresh credential outside task containers. Call the check before issuing
+  access. Use `--force` on a single authentication retry after a provider rejection.
 - Confirm FamilyFin/M0 IDs, images, states, configuration hashes, networks and
   Serve are unchanged. No new dashboard Tailscale exposure is authorized.
 - Present exact `up`/registration commands, service order and rollback route for

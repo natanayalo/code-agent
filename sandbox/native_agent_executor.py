@@ -21,6 +21,7 @@ from typing import Any, Final, Literal, Protocol
 from uuid import uuid4
 
 from sandbox.capability import FileSystemAccessPolicy, NetworkEgressPolicy
+from sandbox.codex_lease import CodexLeaseExpired, CodexTaskLease
 from sandbox.legacy_security import legacy_identity, prepare_proxy_audit_root
 from sandbox.redact import SecretRedactor
 from sandbox.scratch import node_agent_home, node_scratch_root
@@ -390,14 +391,16 @@ class DockerNativeAgentExecutor:
             timeout=timeout,
         )
 
-    def _wait_for_proxy(self, proxy_name: str) -> None:
+    def _wait_for_proxy(self, proxy_name: str, *, private_address: bool = False) -> None:
         """Do not release a task until its private proxy listener is ready."""
+        address = "socket.gethostbyname(socket.gethostname())" if private_address else "'127.0.0.1'"
         script = (
             "import socket,time\n"
+            f"host={address}\n"
             "deadline=time.monotonic()+10\n"
             "while True:\n"
             " try:\n"
-            "  socket.create_connection(('127.0.0.1',8080),timeout=0.5).close();break\n"
+            "  socket.create_connection((host,8080),timeout=0.5).close();break\n"
             " except OSError:\n"
             "  if time.monotonic()>=deadline:raise\n"
             "  time.sleep(0.05)\n"
@@ -492,6 +495,85 @@ class DockerNativeAgentExecutor:
             raise
         return proxy_name
 
+    def _start_codex_gateway(
+        self, network_name: str, lease: CodexTaskLease, managed_home: Path
+    ) -> str:
+        if not managed_home.is_absolute() or any(
+            char in str(path) for path in (managed_home, lease.directory) for char in ",\r\n"
+        ):
+            raise NativeAgentExecutorError("Invalid managed Codex gateway bind path")
+        proxy_name = f"codex-gateway-{uuid4().hex[:20]}"
+        self._create_proxy_network(network_name)
+        try:
+            result = self._docker(
+                [
+                    "run",
+                    "-d",
+                    "--rm",
+                    "--name",
+                    proxy_name,
+                    "--network",
+                    network_name,
+                    "--network-alias",
+                    "native-egress-proxy",
+                    "--user",
+                    "0:0",
+                    "--read-only",
+                    "--cap-drop",
+                    "ALL",
+                    "--security-opt",
+                    "no-new-privileges=true",
+                    "--pids-limit",
+                    "128",
+                    "--memory",
+                    "256m",
+                    "--cpus",
+                    "0.5",
+                    "--ipc",
+                    "private",
+                    "--tmpfs",
+                    "/tmp:rw,noexec,nosuid,size=24m",
+                    "--mount",
+                    f"type=bind,source={managed_home},target=/run/code-agent/codex-login",
+                    "--mount",
+                    f"type=bind,source={lease.directory},target=/run/code-agent/codex-lease,readonly",
+                    self.image,
+                    "/usr/local/bin/python",
+                    "-B",
+                    "-m",
+                    "sandbox.codex_gateway",
+                ]
+            )
+            if result.returncode != 0:
+                raise NativeAgentExecutorError("Failed to start the private Codex gateway")
+            self._wait_for_proxy(proxy_name, private_address=True)
+            if self._docker(["network", "connect", "bridge", proxy_name]).returncode != 0:
+                raise NativeAgentExecutorError("Failed to attach Codex gateway outbound network")
+        except BaseException:
+            self._cleanup_network(network_name=network_name, proxy_name=proxy_name)
+            raise
+        return proxy_name
+
+    def _managed_attach_command(self, command: list[str], container_name: str) -> list[str]:
+        # Create the container before attaching so immediate cancellation always
+        # has a container to remove, even if the attached client has not started.
+        created = self._docker(["create", *command[2:]])
+        if created.returncode != 0:
+            raise NativeAgentExecutorError("Failed to create the managed Codex task container")
+        return [self.docker_binary, "start", "--attach", "--interactive", container_name]
+
+    def _close_run_network(
+        self, network_name: str | None, proxy_name: str | None, lease: CodexTaskLease | None
+    ) -> str:
+        try:
+            if lease is not None:
+                lease.close()
+        except OSError:
+            # Terminating the gateway still revokes access if the lease file could not be unlinked.
+            self._cleanup_network(network_name=network_name, proxy_name=proxy_name)
+            return "cleanup_failed:codex_lease"
+        return self._cleanup_network(network_name=network_name, proxy_name=proxy_name)
+
     def _cleanup_network(self, *, network_name: str | None, proxy_name: str | None) -> str:
         failures: list[str] = []
         if proxy_name:
@@ -547,6 +629,9 @@ class DockerNativeAgentExecutor:
         read_only_workspace = context.grant.filesystem != FileSystemAccessPolicy.WORKSPACE_WRITE
         network_name = f"native-agent-net-{uuid4().hex[:20]}" if network_enabled else None
         proxy_name: str | None = None
+        lease: CodexTaskLease | None = None
+        network_policy = "public_https_via_private_proxy" if network_enabled else "disabled"
+        auth_scope = "task_scoped_staged_home"
 
         try:
             resolver = context.secret_resolver
@@ -568,6 +653,10 @@ class DockerNativeAgentExecutor:
             for handle in context.grant.allowed_secret_refs:
                 val = resolver.resolve_for_sandbox(handle, context.grant)
                 if val.scope == SecretScope.PROVIDER_AUTH:
+                    if context.managed_codex_home is not None:
+                        raise NativeAgentExecutorError(
+                            "Provider secrets cannot enter a managed Codex task"
+                        )
                     provider_resolved_secrets.append(val)
                 elif val.destination_mount_path:
                     secret_path = sandbox_secrets_dir / _sandbox_file_secret_name(
@@ -596,6 +685,18 @@ class DockerNativeAgentExecutor:
                 for secret in provider_resolved_secrets
                 if secret.name in context.provider_bootstrap.destination_by_ref
             )
+            if context.managed_codex_home is not None:
+                if not network_name or provider_auth_paths or provider_resolved_secrets:
+                    raise NativeAgentExecutorError(
+                        "Managed Codex requires a private network and lease-only credentials"
+                    )
+                lease = CodexTaskLease(workspace.workspace_path, context.codex_model or "")
+                lease_config = lease.stage_config(agent_home)
+                provider_auth_paths = (lease_config,)
+                if redactor is not None:
+                    redactor.register(lease.token)
+                network_policy = "private_codex_gateway"
+                auth_scope = "renewable_task_lease"
             env_script = stage_agent_home_shell_environment(agent_home, workspace.repo_path)
             scoped_env["BASH_ENV"] = str(env_script)
 
@@ -633,7 +734,12 @@ class DockerNativeAgentExecutor:
                     "GEMINI_HOME": str(agent_home / ".gemini"),
                 }
             )
-            if network_enabled:
+            if lease is not None and context.managed_codex_home is not None and network_name:
+                lease.renew()
+                proxy_name = self._start_codex_gateway(
+                    network_name, lease, context.managed_codex_home
+                )
+            elif network_enabled:
                 proxy_name = self._start_proxy(
                     network_name=network_name or "",
                     artifact_root=artifact_root,
@@ -664,17 +770,15 @@ class DockerNativeAgentExecutor:
                 provider_auth_paths=provider_auth_paths,
             )
         except (OSError, ValueError, subprocess.SubprocessError, NativeAgentExecutorError) as exc:
-            cleanup = self._cleanup_network(network_name=network_name, proxy_name=proxy_name)
+            cleanup = self._close_run_network(network_name, proxy_name, lease)
             shutil.rmtree(agent_home, ignore_errors=True)
             shutil.rmtree(sandbox_secrets_dir, ignore_errors=True)
             manifest = {
                 "execution_backend": "docker_native_agent_executor",
                 "image": self.image,
                 "workspace_mode": "read_only" if read_only_workspace else "read_write",
-                "network_policy": "public_https_via_private_proxy"
-                if network_enabled
-                else "disabled",
-                "provider_auth_scope": "task_scoped_staged_home",
+                "network_policy": network_policy,
+                "provider_auth_scope": auth_scope,
                 "github_grant": False,  # Managed centrally by SandboxCapabilityGrant now
                 "termination_reason": "startup_error",
                 "cleanup": cleanup,
@@ -687,8 +791,8 @@ class DockerNativeAgentExecutor:
             "execution_backend": "docker_native_agent_executor",
             "image": self.image,
             "workspace_mode": "read_only" if read_only_workspace else "read_write",
-            "network_policy": "public_https_via_private_proxy" if network_enabled else "disabled",
-            "provider_auth_scope": "task_scoped_staged_home",
+            "network_policy": network_policy,
+            "provider_auth_scope": auth_scope,
             "github_grant": bool(scoped_env.get("GH_TOKEN") or scoped_env.get("GITHUB_TOKEN")),
             "container_name": container_name,
         }
@@ -698,14 +802,17 @@ class DockerNativeAgentExecutor:
         def cleanup_network() -> str:
             nonlocal cleanup_result
             if cleanup_result is None:
-                cleanup_result = self._cleanup_network(
-                    network_name=network_name, proxy_name=proxy_name
-                )
+                cleanup_result = self._close_run_network(network_name, proxy_name, lease)
             return cleanup_result
 
         try:
+            attach_command = (
+                self._managed_attach_command(docker_command, container_name)
+                if lease is not None
+                else docker_command
+            )
             process = subprocess.Popen(
-                docker_command,
+                attach_command,
                 stdin=subprocess.PIPE if prompt is not None else subprocess.DEVNULL,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
@@ -715,13 +822,13 @@ class DockerNativeAgentExecutor:
                 process.stdin.write(prompt or "")
                 process.stdin.close()
                 process.stdin = None
-        except OSError as exc:
+        except (OSError, subprocess.SubprocessError, NativeAgentExecutorError) as exc:
+            if lease is not None:
+                self._remove(container_name)
             manifest.update(
                 {
                     "termination_reason": "startup_error",
-                    "cleanup": self._cleanup_network(
-                        network_name=network_name, proxy_name=proxy_name
-                    ),
+                    "cleanup": cleanup_network(),
                 }
             )
             manifest_path.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
@@ -781,6 +888,8 @@ class DockerNativeAgentExecutor:
                     last_container_check = now
                     exit_code = self._exited_container_code(container_name)
                     if exit_code is not None:
+                        if lease is not None:
+                            lease.revoke()
                         process.terminate()
                         stdout, stderr = collect_output(timeout=15)
                         self._remove(container_name)
@@ -801,7 +910,12 @@ class DockerNativeAgentExecutor:
                             manifest_path=manifest_path,
                         )
                 if cancel_requested and cancel_requested():
+                    if lease is not None:
+                        lease.revoke()
+                        process.terminate()
                     self._remove(container_name)
+                    if lease is not None:
+                        cleanup_network()
                     stdout, stderr = collect_output(timeout=15)
                     manifest.update(
                         {
@@ -818,7 +932,12 @@ class DockerNativeAgentExecutor:
                         manifest_path=manifest_path,
                     )
                 if time.monotonic() - started > timeout_seconds:
+                    if lease is not None:
+                        lease.revoke()
+                        process.terminate()
                     self._remove(container_name)
+                    if lease is not None:
+                        cleanup_network()
                     stdout, stderr = collect_output(timeout=15)
                     manifest.update(
                         {
@@ -834,9 +953,15 @@ class DockerNativeAgentExecutor:
                         termination_reason="timeout",
                         manifest_path=manifest_path,
                     )
+                if lease is not None:
+                    lease.renew()
                 time.sleep(self.poll_interval_seconds)
+            if lease is not None:
+                lease.revoke()
+                self._remove(container_name)
+                cleanup_network()
             stdout, stderr = collect_output(timeout=15)
-        except (OSError, subprocess.SubprocessError) as exc:
+        except (OSError, subprocess.SubprocessError, CodexLeaseExpired) as exc:
             self._remove(container_name)
             cleanup_network()
             raise NativeAgentExecutorError(f"Isolated Docker executor failed: {exc}") from exc
