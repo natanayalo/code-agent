@@ -384,17 +384,24 @@ def test_codex_cli_worker_native_sandbox_logic(tmp_path: Path) -> None:
     )
 
     scenarios = [
-        # (in_container, repo_url, read_only, expected_sandbox)
-        (True, "https://github.com/trusted/repo", False, "danger-full-access"),
-        (True, "https://github.com/untrusted/repo", False, "workspace-write"),
-        (False, "https://github.com/trusted/repo", False, "workspace-write"),
-        (True, "https://github.com/trusted/repo", True, "read-only"),
-        (False, "https://github.com/trusted/repo", True, "read-only"),
+        # (in_container, repo_url, read_only, managed_codex, expected_sandbox)
+        (True, "https://github.com/trusted/repo", False, False, "danger-full-access"),
+        (True, "https://github.com/untrusted/repo", False, False, "workspace-write"),
+        (False, "https://github.com/trusted/repo", False, False, "workspace-write"),
+        (True, "https://github.com/trusted/repo", True, False, "read-only"),
+        (True, "https://github.com/trusted/repo", True, True, "danger-full-access"),
+        (True, "https://github.com/untrusted/repo", True, True, "read-only"),
+        (False, "https://github.com/trusted/repo", True, True, "read-only"),
     ]
 
-    for in_container, repo_url, read_only, expected_sandbox in scenarios:
+    for in_container, repo_url, read_only, managed_codex, expected_sandbox in scenarios:
         with (
             patch("workers.codex_cli_worker_native.is_in_container", return_value=in_container),
+            patch.object(
+                worker,
+                "_managed_codex_login_home",
+                return_value=tmp_path / "dedicated-login" if managed_codex else None,
+            ),
             patch(
                 "workers.codex_cli_worker_native.run_native_agent", return_value=native_result
             ) as run_native,
@@ -410,8 +417,13 @@ def test_codex_cli_worker_native_sandbox_logic(tmp_path: Path) -> None:
                 )
             )
 
-            command = run_native.call_args.args[0].command
+            run_request = run_native.call_args.args[0]
+            command = run_request.command
             assert command[command.index("--sandbox") + 1] == expected_sandbox
+            assert run_request.read_only_workspace is read_only
+            assert run_request.context.grant.filesystem.value == (
+                "read_only" if read_only else "workspace_write"
+            )
             assert result.budget_usage["native_agent"]["sandbox_mode"] == expected_sandbox
             assert result.budget_usage["native_agent"]["in_container"] == in_container
             assert result.budget_usage["native_agent"]["repo_approved"] == (
@@ -546,6 +558,7 @@ def test_codex_native_command_includes_output_schema_path(tmp_path: Path) -> Non
         request=request,
         final_message_path=workspace.workspace_path / "final.json",
         runtime_mode=WorkerRuntimeMode.NATIVE_AGENT,
+        managed_codex=False,
         output_schema_path=workspace.workspace_path / "schema.json",
     )
     assert "--output-schema" in command
