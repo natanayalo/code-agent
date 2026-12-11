@@ -124,6 +124,7 @@ async def _run_independent_step(
     state: OrchestratorState,
     available_workers: dict,
     enable_independent_verifier: bool,
+    deterministic_verifier_metadata: dict[str, Any] | None,
 ) -> tuple[tuple[Literal["passed", "failed", "warning"], str] | None, str | None]:
     if not enable_independent_verifier:
         return None, None
@@ -152,6 +153,7 @@ async def _run_independent_step(
         status, summary, reason_code = await run_independent_verifier(
             state,
             worker_factory=available_workers,
+            deterministic_verification=deterministic_verifier_metadata,
         )
         independent_verifier_outcome = (status, summary)
         set_span_input_output(
@@ -249,6 +251,7 @@ def build_verify_result_node(
                 state,
                 available_workers,
                 enable_independent_verifier,
+                deterministic_verifier_metadata,
             )
 
             extra_events = _build_extra_events(
