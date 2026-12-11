@@ -306,6 +306,7 @@ class DockerNativeAgentExecutor:
         sandbox_secrets_dir: Path | None = None,
         network_name: str | None = None,
         provider_auth_paths: tuple[Path, ...] = (),
+        mount_workspace_metadata: bool = True,
     ) -> list[str]:
         workspace_path = workspace.workspace_path.resolve()
         ro = ",readonly" if read_only_workspace else ""
@@ -337,7 +338,7 @@ class DockerNativeAgentExecutor:
             "--mount",
             f"type=bind,source={workspace_path},target={workspace_path}{ro}",
         ]
-        if read_only_workspace:
+        if read_only_workspace and mount_workspace_metadata:
             docker_command.extend(
                 [
                     "--mount",
@@ -347,7 +348,7 @@ class DockerNativeAgentExecutor:
                     ),
                 ]
             )
-        else:
+        elif not read_only_workspace:
             docker_command.extend(
                 [
                     "--mount",
@@ -782,6 +783,7 @@ class DockerNativeAgentExecutor:
                 resource_limits=context.grant.resource_limits,
                 network_name=network_name,
                 provider_auth_paths=provider_auth_paths,
+                mount_workspace_metadata=lease is None,
             )
         except (OSError, ValueError, subprocess.SubprocessError, NativeAgentExecutorError) as exc:
             cleanup = self._close_run_network(network_name, proxy_name, lease)

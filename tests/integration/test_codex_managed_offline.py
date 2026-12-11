@@ -33,7 +33,10 @@ class _OfflineExecutor(DockerNativeAgentExecutor):
             return subprocess.CompletedProcess(command, 0, "", "")
         if command[-1] == "sandbox.codex_gateway":
             command = [*command[:-1], "tests.integration.codex_managed_fake_gateway"]
-        return super()._docker(command, timeout=timeout)
+        result = super()._docker(command, timeout=timeout)
+        if command[0] == "create":
+            assert result.returncode == 0, result.stderr
+        return result
 
 
 def _initialize_scout(root: Path, workspace_id: str, task_id: str) -> None:
