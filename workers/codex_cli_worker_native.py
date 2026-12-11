@@ -260,6 +260,16 @@ def _resolve_codex_sandbox_mode(
         sandbox_mode = "read-only"
     else:
         sandbox_mode = default_sandbox_mode
+    logger.info(
+        "Selected Codex native sandbox mode: %s",
+        sandbox_mode,
+        extra={
+            "session_id": request.session_id,
+            "in_container": in_container,
+            "repo_approved": repo_approved,
+            "read_only_requested": read_only_requested,
+        },
+    )
     return sandbox_mode, in_container, repo_approved, read_only_requested
 
 
@@ -463,16 +473,6 @@ class CodexCliWorkerNativeMixin:
             runtime_mode=runtime_mode,
             managed_codex=managed_home is not None,
             output_schema_path=output_schema_path,
-        )
-        logger.info(
-            "Selected Codex native sandbox mode: %s",
-            sandbox_metadata["sandbox_mode"],
-            extra={
-                "session_id": request.session_id,
-                "in_container": sandbox_metadata["in_container"],
-                "repo_approved": sandbox_metadata["repo_approved"],
-                "read_only_requested": sandbox_metadata["read_only_requested"],
-            },
         )
         native_prompt = self._build_native_prompt(system_prompt=system_prompt, request=request)
         memory_delivery = native_memory_delivery_receipt(
