@@ -98,7 +98,7 @@ def upstream(request: httpx.Request) -> httpx.Response:
     if request.headers["authorization"].endswith(".initial"):
         return httpx.Response(401)
     assert request.headers["authorization"].endswith(".renewed")
-    return httpx.Response(200, headers={"content-type": "text/event-stream"}, text=_events())
+    return httpx.Response(200, content=_events().encode())
 
 
 def main() -> None:

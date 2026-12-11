@@ -61,11 +61,23 @@ def test_task_configuration_contains_only_task_lease(lease, tmp_path):
     assert not (home / ".codex/auth.json").exists()
 
 
+class _Chunks(httpx.SyncByteStream):
+    def __init__(self, chunks: tuple[bytes, ...]) -> None:
+        self.chunks = chunks
+
+    def __iter__(self) -> Iterator[bytes]:
+        yield from self.chunks
+
+
 @pytest.fixture
 def gateway(lease):
     access_calls = []
     upstream_calls = []
-    state = {"statuses": [200]}
+    state = {
+        "statuses": [200],
+        "media_type": "text/event-stream",
+        "chunks": (b"data: success\n\n",),
+    }
 
     def access(rejected: str | None) -> CodexAccess:
         access_calls.append(rejected)
@@ -73,10 +85,11 @@ def gateway(lease):
 
     def upstream(request: httpx.Request) -> httpx.Response:
         upstream_calls.append(request)
+        headers = {"x-private": "not-forwarded"}
+        if state["media_type"] is not None:
+            headers["content-type"] = state["media_type"]
         return httpx.Response(
-            state["statuses"].pop(0),
-            headers={"content-type": "text/event-stream", "x-private": "not-forwarded"},
-            text="data: success\n\n",
+            state["statuses"].pop(0), headers=headers, stream=_Chunks(state["chunks"])
         )
 
     with httpx.Client(transport=httpx.MockTransport(upstream)) as client:
@@ -145,3 +158,37 @@ def test_gateway_does_not_repeat_rejected_refresh(lease, gateway):
     )
     assert reply.status_code == 502
     assert access_calls == [None, "initial-upstream"]
+
+
+_OPENING_EVENT = b'event: response.created\r\ndata: {"type":"response.created"}\r\n\r\n'
+
+
+@pytest.mark.parametrize(
+    ("media_type", "chunks", "status"),
+    [
+        (None, (_OPENING_EVENT[:5], _OPENING_EVENT[5:30], _OPENING_EVENT[30:]), 200),
+        (None, (_OPENING_EVENT + b"x" * 256,), 200),
+        (None, (b"<!doctype html>unexpected page",), 502),
+        (None, (b"x" * 256,), 502),
+        (None, (b"event: unknown\ndata: {}\n\n",), 502),
+        ("text/html", (_OPENING_EVENT,), 502),
+        ("Text/Event-Stream; charset=utf-8", (_OPENING_EVENT,), 200),
+    ],
+)
+def test_gateway_accepts_only_recognizable_headerless_sse(
+    lease, gateway, media_type, chunks, status
+):
+    caller, state, _, _ = gateway
+    state.update(media_type=media_type, chunks=chunks)
+    reply = caller.post(
+        "/v1/responses",
+        headers={"Authorization": f"Bearer {lease.token}"},
+        json={"model": "pilot-model", "stream": True},
+    )
+
+    assert reply.status_code == status
+    if status == 200:
+        assert reply.headers["content-type"] == "text/event-stream"
+        assert reply.content == b"".join(chunks)
+    else:
+        assert reply.json()["error"]["message"] == "Unexpected Codex response content type"
