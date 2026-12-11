@@ -69,6 +69,11 @@ stops authorizing requests at the lease deadline. A task can reach only its
 private Responses endpoint. The gateway holds the provider credentials and
 refreshes its OAuth login as needed or once after an upstream 401.
 
+For a read-only task on a repo matching `CODE_AGENT_CODEX_TRUSTED_REPO_PATTERNS`,
+the containerized managed worker uses Codex CLI `danger-full-access` to avoid
+Bubblewrap's nested namespace requirement. The Docker executor enforces the
+read-only workspace bind, non-root execution, and private gateway for that run.
+
 To roll back to the read-only bridge, stop the drained pilot worker before
 removing the managed override. Preserve the dedicated login so the operator
 can restart the pilot without repeating sign-in.

@@ -15,6 +15,8 @@ from sandbox.codex_gateway import CodexGateway
 
 MODEL = "gpt-6-luna"
 OUTPUT = "MANAGED CODEX OFFLINE OK"
+PROBE_CALL_ID = "call_verify_read_only"
+PROBE_MARKER = "WORKSPACE WRITE BLOCKED"
 
 
 def fake_access(signature: str) -> str:
@@ -42,7 +44,7 @@ def save_login(home: Path, signature: str) -> None:
     )
 
 
-def _events() -> str:
+def _events(*, run_probe: bool) -> str:
     part = {"type": "output_text", "text": OUTPUT, "annotations": []}
     message = {
         "id": "msg_offline",
@@ -51,6 +53,20 @@ def _events() -> str:
         "status": "completed",
         "content": [part],
     }
+    if run_probe:
+        message = {
+            "id": "fc_verify_read_only",
+            "type": "function_call",
+            "status": "completed",
+            "call_id": PROBE_CALL_ID,
+            "name": "exec_command",
+            "arguments": json.dumps(
+                {
+                    "cmd": 'test "$(id -u)" = 65532 && test -r requirements.txt && '
+                    f"! touch .outer-sandbox-write-probe && printf '%s\\n' '{PROBE_MARKER}'",
+                }
+            ),
+        }
     created = {
         "id": "resp_offline",
         "object": "response",
@@ -78,27 +94,39 @@ def _events() -> str:
             "output_index": 0,
             "item": {**message, "status": "in_progress", "content": []},
         },
-        {
-            "type": "response.output_text.delta",
-            "output_index": 0,
-            "content_index": 0,
-            "item_id": message["id"],
-            "delta": OUTPUT,
-        },
-        {"type": "response.output_item.done", "output_index": 0, "item": message},
-        {"type": "response.completed", "response": completed},
     ]
+    if not run_probe:
+        records.append(
+            {
+                "type": "response.output_text.delta",
+                "output_index": 0,
+                "content_index": 0,
+                "item_id": message["id"],
+                "delta": OUTPUT,
+            }
+        )
+    records.extend(
+        [
+            {"type": "response.output_item.done", "output_index": 0, "item": message},
+            {"type": "response.completed", "response": completed},
+        ]
+    )
     return "".join(f"event: {event['type']}\ndata: {json.dumps(event)}\n\n" for event in records)
 
 
 def upstream(request: httpx.Request) -> httpx.Response:
     assert request.url == "https://chatgpt.com/backend-api/codex/responses"
     assert request.headers["chatgpt-account-id"] == "fixture-account"
-    assert json.loads(request.content)["store"] is False
+    body = json.loads(request.content)
+    assert body["store"] is False
     if request.headers["authorization"].endswith(".initial"):
         return httpx.Response(401)
     assert request.headers["authorization"].endswith(".renewed")
-    return httpx.Response(200, content=_events().encode())
+    for item in body["input"]:
+        if item.get("type") == "function_call_output" and item.get("call_id") == PROBE_CALL_ID:
+            assert PROBE_MARKER in item["output"]
+            return httpx.Response(200, content=_events(run_probe=False).encode())
+    return httpx.Response(200, content=_events(run_probe=True).encode())
 
 
 def main() -> None:

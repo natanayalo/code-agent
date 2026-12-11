@@ -247,14 +247,17 @@ def _resolve_codex_sandbox_mode(
     request: WorkerRequest,
     trusted_repo_patterns: Sequence[re.Pattern[str]],
     default_sandbox_mode: str,
+    managed_codex: bool,
 ) -> tuple[str, bool, bool, bool]:
     in_container = is_in_container()
     repo_approved = any(pattern.search(request.repo_url or "") for pattern in trusted_repo_patterns)
     read_only_requested = request.read_only or bool(request.constraints.get("read_only"))
-    if read_only_requested:
-        sandbox_mode = "read-only"
-    elif in_container and repo_approved:
+    if in_container and repo_approved and (managed_codex or not read_only_requested):
+        # Managed read-only runs rely on the executor's read-only bind mount and
+        # private gateway. Bubblewrap cannot create namespaces inside that container.
         sandbox_mode = "danger-full-access"
+    elif read_only_requested:
+        sandbox_mode = "read-only"
     else:
         sandbox_mode = default_sandbox_mode
     return sandbox_mode, in_container, repo_approved, read_only_requested
@@ -283,6 +286,7 @@ class CodexCliWorkerNativeMixin:
         request: WorkerRequest,
         final_message_path: Path,
         runtime_mode: WorkerRuntimeMode,
+        managed_codex: bool,
         output_schema_path: Path | None = None,
     ) -> tuple[list[str], dict[str, Any]]:
         """Build a one-shot `codex exec` command for native-agent mode."""
@@ -297,18 +301,8 @@ class CodexCliWorkerNativeMixin:
                 request=request,
                 trusted_repo_patterns=self.trusted_repo_patterns,  # type: ignore[attr-defined]
                 default_sandbox_mode=self.native_sandbox_mode or DEFAULT_CODEX_NATIVE_SANDBOX_MODE,  # type: ignore[attr-defined]
+                managed_codex=managed_codex,
             )
-        )
-
-        logger.info(
-            "Selected Codex native sandbox mode: %s",
-            sandbox_mode,
-            extra={
-                "session_id": request.session_id,
-                "in_container": in_container,
-                "repo_approved": repo_approved,
-                "read_only_requested": read_only_requested,
-            },
         )
 
         manifest_worker = (request.runtime_manifest or {}).get("worker")
@@ -348,7 +342,7 @@ class CodexCliWorkerNativeMixin:
             str(workspace.repo_path),
         ]
         command.extend(build_codex_model_cli_args(model_config))
-        if profile and self._managed_codex_login_home() is None:
+        if profile and not managed_codex:
             command.extend(["--profile", str(profile)])
         if output_schema_path:
             command.extend(["--output-schema", str(output_schema_path)])
@@ -467,7 +461,18 @@ class CodexCliWorkerNativeMixin:
             request=request,
             final_message_path=final_message_path,
             runtime_mode=runtime_mode,
+            managed_codex=managed_home is not None,
             output_schema_path=output_schema_path,
+        )
+        logger.info(
+            "Selected Codex native sandbox mode: %s",
+            sandbox_metadata["sandbox_mode"],
+            extra={
+                "session_id": request.session_id,
+                "in_container": sandbox_metadata["in_container"],
+                "repo_approved": sandbox_metadata["repo_approved"],
+                "read_only_requested": sandbox_metadata["read_only_requested"],
+            },
         )
         native_prompt = self._build_native_prompt(system_prompt=system_prompt, request=request)
         memory_delivery = native_memory_delivery_receipt(
