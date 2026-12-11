@@ -9,6 +9,7 @@ import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
+from tempfile import mkdtemp
 from typing import Any
 
 from apps.observability import (
@@ -19,6 +20,7 @@ from sandbox import (
     DockerSandboxContainer,
     WorkspaceHandle,
 )
+from sandbox.native_agent_executor import CODEX_FINAL_MESSAGE_FILENAME
 from sandbox.policy import is_in_container
 from sandbox.redact import SecretRedactor
 from sandbox.scratch import node_run_root
@@ -440,11 +442,19 @@ class CodexCliWorkerNativeMixin:
             if request.scratch_namespace
             else workspace.workspace_path / ".code-agent"
         )
-        final_message_path = node_root / "native-final-message.json"
-        final_message_path.parent.mkdir(parents=True, exist_ok=True)
+        managed_home = self._managed_codex_login_home()
+        read_only = request.read_only or bool(request.constraints.get("read_only"))
+        node_root.mkdir(parents=True, exist_ok=True)
+        artifact_root = node_root / "native-agent-runner" if request.scratch_namespace else None
+        output_root = node_root
+        if managed_home is not None and read_only:
+            artifact_root = Path(mkdtemp(prefix="native-agent-runner-", dir=node_root))
+            artifact_root.chmod(0o755)
+            output_root = artifact_root
+        final_message_path = output_root / CODEX_FINAL_MESSAGE_FILENAME
         events_path: Path | None = None
         output_schema_path = (
-            node_root / "native-response.schema.json" if request.response_schema else None
+            output_root / "native-response.schema.json" if request.response_schema else None
         )
         if output_schema_path:
             output_schema_path.write_text(
@@ -506,7 +516,6 @@ class CodexCliWorkerNativeMixin:
             _is_openai_api_key_secret(registry.get(ref.name, task_id=task_id))
             for ref in request.secret_refs or ()
         )
-        managed_home = self._managed_codex_login_home()
         if managed_home is None:
             provider_dir = resolve_codex_provider_dir(
                 adapter_env=getattr(getattr(self, "runtime_adapter", None), "env", None),
@@ -554,7 +563,7 @@ class CodexCliWorkerNativeMixin:
         grant = CapabilityGrantFactory(registry).create_grant(
             network=NetworkEgressPolicy.ALLOWLISTED_HOSTS,
             filesystem=FileSystemAccessPolicy.READ_ONLY
-            if request.read_only
+            if read_only
             else FileSystemAccessPolicy.WORKSPACE_WRITE,
             allowed_secret_refs=tuple(sandbox_refs),
             granted_secret_scopes=frozenset(secret_scopes),
@@ -595,9 +604,7 @@ class CodexCliWorkerNativeMixin:
             repo_path=workspace.repo_path,
             workspace_path=workspace.workspace_path,
             scratch_namespace=request.scratch_namespace,
-            artifact_root=(
-                node_root / "native-agent-runner" if request.scratch_namespace else None
-            ),
+            artifact_root=artifact_root,
             timeout_seconds=runtime_settings.worker_timeout_seconds,
             diff_timeout_seconds=runtime_settings.command_timeout_seconds,
             changed_files_timeout_seconds=runtime_settings.command_timeout_seconds,
@@ -617,7 +624,7 @@ class CodexCliWorkerNativeMixin:
                 else None
             ),
             worker_type="codex",
-            read_only_workspace=request.read_only or bool(request.constraints.get("read_only")),
+            read_only_workspace=read_only,
             context=context,
         )
         return run_request, sandbox_metadata

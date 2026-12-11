@@ -25,6 +25,9 @@ then replay the task. No host-side repository execution is introduced.
 
 Read-only scouts skip automatic dependency setup. An explicit setup command
 from a repository profile follows the existing setup policy.
+Managed Codex scouts write their final response to a dedicated file in the run's
+artifact directory. The checkout stays mounted read-only, and the task can
+write that response file without write access to the artifact directory.
 
 ## Provider pre-dispatch diagnostics
 

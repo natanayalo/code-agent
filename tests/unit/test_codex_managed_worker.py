@@ -1,6 +1,9 @@
 from pathlib import Path
 
+import pytest
+
 from db.enums import WorkerRuntimeMode
+from sandbox.capability import FileSystemAccessPolicy
 from sandbox.native_agent_executor import native_executor_workspace_handle
 from workers import CodexCliWorker, WorkerRequest
 from workers.cli_runtime import CliRuntimeSettings
@@ -45,3 +48,39 @@ def test_managed_codex_prepares_a_lease_only_context(tmp_path: Path, monkeypatch
     )
     assert result.status == "error"
     assert "requires the native Codex runtime" in result.summary
+
+
+@pytest.mark.parametrize("scratch_namespace", [None, "scout-node"])
+def test_managed_read_only_codex_uses_mounted_result_path(
+    tmp_path: Path, monkeypatch, scratch_namespace: str | None
+) -> None:
+    monkeypatch.setenv("CODE_AGENT_CODEX_MANAGED_LOGIN_DIR", str(tmp_path / "protected-login"))
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    workspace = native_executor_workspace_handle(
+        workspace_path=tmp_path, repo_path=repo, task_id="test"
+    )
+    worker = CodexCliWorker(
+        runtime_adapter=CodexExecCliRuntimeAdapter(model="gpt-4o", env={}),
+        workspace_root=tmp_path,
+    )
+    request = WorkerRequest(
+        task_text="Inspect repository",
+        constraints={"read_only": True},
+        scratch_namespace=scratch_namespace,
+        response_schema={"type": "object"},
+    )
+
+    run, _ = worker._prepare_native_agent_run_request(
+        request, workspace, CliRuntimeSettings(), WorkerRuntimeMode.NATIVE_AGENT, None
+    )
+    assert run.artifact_root is not None
+    assert run.final_message_path is not None
+    assert run.final_message_path.parent == run.artifact_root
+    assert not run.final_message_path.is_relative_to(repo)
+    output_argument = run.command[run.command.index("--output-last-message") + 1]
+    assert output_argument == str(run.final_message_path)
+    schema_path = Path(run.command[run.command.index("--output-schema") + 1])
+    assert schema_path.parent == run.artifact_root and schema_path.is_file()
+    assert run.context is not None
+    assert run.context.grant.filesystem == FileSystemAccessPolicy.READ_ONLY
