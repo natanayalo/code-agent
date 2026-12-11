@@ -68,6 +68,8 @@ def _exercise(
     workspace = tmp_path / "workspace"
     repo = workspace / "repo"
     repo.mkdir(parents=True)
+    # Make the fixture writable before mounting it so the probe checks the bind mount.
+    os.chown(repo, 65532, 65532)
     home = tmp_path / "dedicated-login"
     home.mkdir(mode=0o700)
     save_login(home, "initial")
@@ -83,10 +85,12 @@ def _exercise(
     worker = CodexCliWorker(
         runtime_adapter=CodexExecCliRuntimeAdapter(model=MODEL, env={}),
         workspace_root=tmp_path,
+        trusted_repo_patterns=[r"^https://example\.invalid/offline-scout$"],
     )
     run, _ = worker._prepare_native_agent_run_request(
         WorkerRequest(
             task_text="Return the offline marker.",
+            repo_url="https://example.invalid/offline-scout",
             read_only=True,
             scratch_namespace=scratch_namespace,
         ),
@@ -96,10 +100,12 @@ def _exercise(
         None,
     )
     assert run.artifact_root and run.final_message_path
+    assert run.command[run.command.index("--sandbox") + 1] == "danger-full-access"
     command = [
         "/bin/sh",
         "-ec",
         "test ! -e /run/code-agent/codex-login && test ! -e /run/code-agent/codex-lease && "
+        "test ! -S /var/run/docker.sock && test ! -w /app && "
         'test ! -e "$CODEX_HOME/auth.json" && test ! -w "$PWD" && test ! -w "$1" && '
         'shift && exec "$@"',
         "managed-codex-test",
@@ -124,6 +130,7 @@ def _exercise(
     manifest = json.loads(result.manifest_path.read_text())
     assert manifest["network_policy"] == "private_codex_gateway"
     assert manifest["provider_auth_scope"] == "renewable_task_lease"
+    assert manifest["workspace_mode"] == "read_only"
     assert manifest["cleanup"] == "removed", manifest["cleanup"]
     assert not list(tmp_path.glob(".codex-lease-*"))
     if cancel:
@@ -132,6 +139,7 @@ def _exercise(
     else:
         assert result.completed.returncode == 0, result.completed.stderr
         assert run.final_message_path.read_text(encoding="utf-8").strip() == OUTPUT
+        assert not (repo / ".outer-sandbox-write-probe").exists()
         assert ".renewed" in (home / "auth.json").read_text()
 
 
@@ -148,7 +156,7 @@ def main() -> None:
     print("PASS: dispatch recognizes the managed login without a worker-local credential file.")
     _exercise(root / "success", image, cancel=False)
     _exercise(root / "node-scoped", image, cancel=False, scratch_namespace="offline-node")
-    print("PASS: both scouts saved their final message with read-only repositories.")
+    print("PASS: both scouts ran Codex shell commands and the read-only mounts blocked writes.")
     print("PASS: lockfile-free scouts recovered from a synthetic OAuth 401.")
     _exercise(root / "cancel", image, cancel=True)
     print("PASS: cancellation revoked the lease and cleaned up the disposable Docker network.")
