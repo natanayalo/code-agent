@@ -264,6 +264,8 @@ completed-task ledger; keep completed work here instead.
 
 ### Fixed
 
+- Fix(codex): relay authenticated Responses streams without a media header ([#505](https://github.com/natanayalo/code-agent/pull/505))
+
 - Fix(scripts): support PowerShell 5.1 hex digest in m2_preservation.ps1 ([#499](https://github.com/natanayalo/code-agent/pull/499))
 
 - Fix: terminate exhausted readiness leases before recovery (PR #430 split G) ([#485](https://github.com/natanayalo/code-agent/pull/485))
