@@ -557,6 +557,11 @@ procedure are recorded in the
 
 ## Re-run work safely
 
+Automatic Poetry setup creates the project's `.venv` and uses a temporary
+Poetry configuration directory. For changes limited to Markdown under `docs/`,
+independent review starts with the patch, changed paths, and recorded checks.
+Draft PR delivery still requires a passing independent review.
+
 Use replay endpoint instead of manually cloning task rows:
 
 - `POST /tasks/{task_id}/replay`

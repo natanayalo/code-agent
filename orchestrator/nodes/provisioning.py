@@ -21,6 +21,10 @@ from sandbox import WorkspaceManager, WorkspaceMode, WorkspaceRequest
 from workers.base import Worker, WorkerRequest
 
 logger = logging.getLogger(__name__)
+_POETRY_SETUP_COMMAND = (
+    "command -v poetry >/dev/null 2>&1 || pip install poetry "
+    '&& poetry_config_dir=$(mktemp -d) && POETRY_CONFIG_DIR="$poetry_config_dir" poetry install'
+)
 
 
 def _check_env_marker_missing(repo_path: Any) -> bool:
@@ -47,10 +51,7 @@ def _determine_setup_command(
     if (repo_path / "uv.lock").exists():
         return "command -v uv >/dev/null 2>&1 || pip install uv && uv sync", None
     elif (repo_path / "poetry.lock").exists():
-        return (
-            "command -v poetry >/dev/null 2>&1 || pip install poetry && "
-            "poetry config virtualenvs.in-project true --local && poetry install"
-        ), None
+        return _POETRY_SETUP_COMMAND, None
     elif (repo_path / "pnpm-lock.yaml").exists():
         return (
             "command -v pnpm >/dev/null 2>&1 || npm install -g pnpm && "
@@ -77,10 +78,7 @@ def _determine_setup_command(
             )
     elif (repo_path / "pyproject.toml").exists():
         if allow_non_reproducible:
-            return (
-                "command -v poetry >/dev/null 2>&1 || pip install poetry && "
-                "poetry config virtualenvs.in-project true --local && poetry install"
-            ), None
+            return _POETRY_SETUP_COMMAND, None
         else:
             return (
                 None,
