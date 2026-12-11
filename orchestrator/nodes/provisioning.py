@@ -335,6 +335,18 @@ def _task_spec_setup_commands(state: OrchestratorState) -> list[str]:
     return [cmd.strip() for cmd in state.task_spec.setup_commands if cmd.strip()]
 
 
+def _can_reuse_initialized_environment(state: OrchestratorState, repo_path: Any) -> bool:
+    return (
+        not _check_env_marker_missing(repo_path)
+        and (state.task.constraints or {}).get("skip_init_if_completed", True)
+        and any(
+            (e.event_type.value if hasattr(e.event_type, "value") else e.event_type)
+            == TimelineEventType.ENVIRONMENT_INITIALIZED.value
+            for e in state.timeline_events
+        )
+    )
+
+
 async def _run_init_environment(
     state_input: OrchestratorState,
     workspace_manager: WorkspaceManager,
@@ -348,6 +360,20 @@ async def _run_init_environment(
     workspace_id = state.dispatch.workspace_id
     if not workspace_id:
         raise RuntimeError("init_environment called before provision_workspace")
+
+    setup_commands = _task_spec_setup_commands(state)
+    if state.task_spec and state.task_spec.task_type == "scout" and not setup_commands:
+        logger.info(
+            "Skipping automatic environment setup for read-only scout",
+            extra={"task_id": state.task.task_id},
+        )
+        return {
+            "current_step": "init_environment",
+            "result": None,
+            "progress_updates": _progress_update(
+                state, "automatic environment setup skipped for scout"
+            ),
+        }
 
     # Reuse existing workspace handle
     handle = workspace_manager.get_workspace(
@@ -363,22 +389,10 @@ async def _run_init_environment(
     allow_non_reproducible = (state.task.constraints or {}).get(
         "allow_non_reproducible_install", False
     )
-    env_marker_missing = _check_env_marker_missing(repo_path)
 
-    has_success_flag = any(
-        (e.event_type.value if hasattr(e.event_type, "value") else e.event_type)
-        == TimelineEventType.ENVIRONMENT_INITIALIZED.value
-        for e in state.timeline_events
-    )
-
-    if (
-        not env_marker_missing
-        and has_success_flag
-        and (state.task.constraints or {}).get("skip_init_if_completed", True)
-    ):
+    if _can_reuse_initialized_environment(state, repo_path):
         return {"current_step": "init_environment", "result": None}
 
-    setup_commands = _task_spec_setup_commands(state)
     error_msg = None
 
     if not setup_commands:

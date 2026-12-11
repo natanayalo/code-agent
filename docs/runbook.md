@@ -23,6 +23,9 @@ does not authorize a non-reproducible installation. Use an explicitly approved
 setup command or the existing non-reproducible-install policy when appropriate,
 then replay the task. No host-side repository execution is introduced.
 
+Read-only scouts skip automatic dependency setup. An explicit setup command
+from a repository profile follows the existing setup policy.
+
 ## Provider pre-dispatch diagnostics
 
 Before a worker is launched, the orchestrator evaluates the selected concrete
