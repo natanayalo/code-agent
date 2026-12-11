@@ -29,6 +29,8 @@ from sandbox.trusted_context import TrustedSandboxExecutionContext
 from sandbox.workspace import WorkspaceHandle
 
 DEFAULT_NATIVE_AGENT_IMAGE: Final[str] = "code-agent-worker"
+CODEX_FINAL_MESSAGE_FILENAME: Final[str] = "native-final-message.json"
+_NATIVE_AGENT_UID: Final[int] = 65532
 DEFAULT_NATIVE_AGENT_MEMORY_LIMIT: Final[str] = "1g"
 DEFAULT_NATIVE_AGENT_CPU_LIMIT: Final[float] = 1.0
 DEFAULT_NATIVE_AGENT_PIDS_LIMIT: Final[int] = 256
@@ -212,6 +214,16 @@ def _append_task_private_mounts(
         command.extend(["--mount", f"type=bind,source={path},target={path},readonly"])
 
 
+def _stage_codex_result_file(artifact_root: Path) -> None:
+    """Let a non-root Codex task write its result in worker-owned scratch."""
+    output = artifact_root / CODEX_FINAL_MESSAGE_FILENAME
+    # A retry reuses this run's artifact directory and must start with an empty result.
+    output.unlink(missing_ok=True)
+    with output.open("xb") as stream:
+        os.fchmod(stream.fileno(), 0o600)
+        os.fchown(stream.fileno(), _NATIVE_AGENT_UID, _NATIVE_AGENT_UID)
+
+
 def stage_agent_home_shell_environment(
     agent_home: Path,
     repo_path: Path,
@@ -305,7 +317,7 @@ class DockerNativeAgentExecutor:
             container_name,
             "--read-only",
             "--user",
-            "65532:65532",
+            f"{_NATIVE_AGENT_UID}:{_NATIVE_AGENT_UID}",
             "--cap-drop",
             "ALL",
             "--security-opt",
@@ -690,6 +702,8 @@ class DockerNativeAgentExecutor:
                     raise NativeAgentExecutorError(
                         "Managed Codex requires a private network and lease-only credentials"
                     )
+                if read_only_workspace:
+                    _stage_codex_result_file(artifact_root)
                 lease = CodexTaskLease(workspace.workspace_path, context.codex_model or "")
                 lease_config = lease.stage_config(agent_home)
                 provider_auth_paths = (lease_config,)

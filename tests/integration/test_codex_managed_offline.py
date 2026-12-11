@@ -6,26 +6,23 @@ import asyncio
 import json
 import os
 import subprocess
-from dataclasses import replace
 from pathlib import Path
 
+from db.enums import WorkerRuntimeMode
 from orchestrator.nodes.provisioning import build_init_environment_node
 from orchestrator.provider_diagnostics import ProviderDiagnosticsService, resolve_execution_context
 from orchestrator.state import OrchestratorState
 from orchestrator.task_spec import build_task_spec
 from sandbox import WorkspaceManager
-from sandbox.capability import FileSystemAccessPolicy, NetworkEgressPolicy, SandboxCapabilityGrant
 from sandbox.codex_lease import MANAGED_CODEX_HOME_ENV
 from sandbox.native_agent_executor import (
     DockerNativeAgentExecutor,
     native_executor_workspace_handle,
 )
-from sandbox.provider_bootstrap import ProviderBootstrap
-from sandbox.secrets import SecretRegistry, SecretResolver
-from sandbox.trusted_context import TrustedSandboxExecutionContext
 from tests.integration.codex_managed_fake_gateway import MODEL, OUTPUT, save_login
-from workers import ShellWorker
-from workers.base import WorkerRequest
+from workers import CodexCliWorker, ShellWorker, WorkerRequest
+from workers.cli_runtime import CliRuntimeSettings
+from workers.codex_exec_adapter import CodexExecCliRuntimeAdapter
 
 
 class _OfflineExecutor(DockerNativeAgentExecutor):
@@ -61,7 +58,9 @@ def _initialize_scout(root: Path, workspace_id: str, task_id: str) -> None:
     assert any("skipped for scout" in update for update in result["progress_updates"])
 
 
-def _exercise(tmp_path: Path, image: str, *, cancel: bool) -> None:
+def _exercise(
+    tmp_path: Path, image: str, *, cancel: bool, scratch_namespace: str | None = None
+) -> None:
     tmp_path.mkdir()
     workspace = tmp_path / "workspace"
     repo = workspace / "repo"
@@ -69,7 +68,6 @@ def _exercise(tmp_path: Path, image: str, *, cancel: bool) -> None:
     home = tmp_path / "dedicated-login"
     home.mkdir(mode=0o700)
     save_login(home, "initial")
-    artifacts = workspace / ".code-agent" / "artifacts"
     task_id = "offline-codex-proof"
     request = native_executor_workspace_handle(
         workspace_path=workspace, repo_path=repo, task_id=task_id
@@ -78,24 +76,32 @@ def _exercise(tmp_path: Path, image: str, *, cancel: bool) -> None:
         (repo / "requirements.txt").write_text("synthetic-only\n", encoding="utf-8")
         _initialize_scout(tmp_path, request.workspace_id, task_id)
         assert not (repo / ".venv").exists()
-    context = TrustedSandboxExecutionContext(
-        grant=SandboxCapabilityGrant(
-            network=NetworkEgressPolicy.ALLOWLISTED_HOSTS,
-            filesystem=FileSystemAccessPolicy.READ_ONLY,
-            allowed_egress_hosts=("chatgpt.com",),
-        ),
-        task_id=task_id,
-        secret_resolver=SecretResolver(SecretRegistry(), env={}),
-        provider_bootstrap=ProviderBootstrap([], {}, {}, ()),
+    os.environ[MANAGED_CODEX_HOME_ENV] = str(home)
+    worker = CodexCliWorker(
+        runtime_adapter=CodexExecCliRuntimeAdapter(model=MODEL, env={}),
+        workspace_root=tmp_path,
     )
+    run, _ = worker._prepare_native_agent_run_request(
+        WorkerRequest(
+            task_text="Return the offline marker.",
+            read_only=True,
+            scratch_namespace=scratch_namespace,
+        ),
+        request,
+        CliRuntimeSettings(),
+        WorkerRuntimeMode.NATIVE_AGENT,
+        None,
+    )
+    assert run.artifact_root and run.final_message_path
     command = [
         "/bin/sh",
         "-ec",
         "test ! -e /run/code-agent/codex-login && test ! -e /run/code-agent/codex-lease && "
-        'test ! -e "$CODEX_HOME/auth.json" && exec codex exec --skip-git-repo-check '
-        '--sandbox read-only --color never --ephemeral --json -m "$1" -',
+        'test ! -e "$CODEX_HOME/auth.json" && test ! -w "$PWD" && test ! -w "$1" && '
+        'shift && exec "$@"',
         "managed-codex-test",
-        MODEL,
+        str(run.artifact_root),
+        *run.command,
     ]
     if cancel:
         command = ["/bin/sh", "-c", "sleep 60"]
@@ -103,13 +109,13 @@ def _exercise(tmp_path: Path, image: str, *, cancel: bool) -> None:
         command=command,
         prompt=None if cancel else "Return the offline marker.",
         workspace=request,
-        artifact_root=artifacts,
+        artifact_root=run.artifact_root,
         environment={},
         timeout_seconds=45,
-        scratch_namespace=None,
+        scratch_namespace=scratch_namespace,
         cancel_requested=lambda: cancel,
         redactor=None,
-        context=replace(context, managed_codex_home=home, codex_model=MODEL),
+        context=run.context,
     )
 
     manifest = json.loads(result.manifest_path.read_text())
@@ -122,7 +128,7 @@ def _exercise(tmp_path: Path, image: str, *, cancel: bool) -> None:
         assert ".initial" in (home / "auth.json").read_text()
     else:
         assert result.completed.returncode == 0, result.completed.stderr
-        assert OUTPUT in result.completed.stdout
+        assert run.final_message_path.read_text(encoding="utf-8").strip() == OUTPUT
         assert ".renewed" in (home / "auth.json").read_text()
 
 
@@ -138,7 +144,9 @@ def main() -> None:
     assert not credential_check.blocking and credential_check.probe_result == "unverified"
     print("PASS: dispatch recognizes the managed login without a worker-local credential file.")
     _exercise(root / "success", image, cancel=False)
-    print("PASS: lockfile-free scout reached Codex and recovered from a synthetic OAuth 401.")
+    _exercise(root / "node-scoped", image, cancel=False, scratch_namespace="offline-node")
+    print("PASS: both scouts saved their final message with read-only repositories.")
+    print("PASS: lockfile-free scouts recovered from a synthetic OAuth 401.")
     _exercise(root / "cancel", image, cancel=True)
     print("PASS: cancellation revoked the lease and cleaned up the disposable Docker network.")
 
