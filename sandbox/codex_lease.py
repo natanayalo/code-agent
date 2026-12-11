@@ -6,6 +6,7 @@ import hashlib
 import hmac
 import json
 import math
+import os
 import secrets
 import shutil
 import tempfile
@@ -18,6 +19,12 @@ MANAGED_CODEX_HOME_ENV = "CODE_AGENT_CODEX_MANAGED_LOGIN_DIR"
 LEASE_SECONDS = 30 * 60
 _GATEWAY_URL = "http://native-egress-proxy:8080/v1"
 _STATE = "lease.json"
+
+
+def managed_codex_login_home() -> Path | None:
+    """Return the worker's operator-configured Docker bind source."""
+    value = os.environ.get(MANAGED_CODEX_HOME_ENV, "").strip()
+    return Path(value) if value else None
 
 
 class CodexLeaseExpired(RuntimeError):

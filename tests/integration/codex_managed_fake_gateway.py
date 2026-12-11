@@ -109,6 +109,7 @@ def main() -> None:
         save_login(path, "renewed")
 
     codex_login._refresh_with_codex = simulate_refresh
+    codex_login.validate_codex_login(home)
     host = socket.gethostbyname(socket.gethostname())
     with httpx.Client(transport=httpx.MockTransport(upstream)) as client:
         with CodexGateway(

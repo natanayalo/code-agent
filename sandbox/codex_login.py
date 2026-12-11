@@ -213,6 +213,12 @@ class CodexAccess:
     account_id: str = field(repr=False)
 
 
+def validate_codex_login(home: Path) -> None:
+    """Check the mounted login before the gateway listens, without refreshing it."""
+    if not _read_login(home).account_id:
+        raise CodexLoginError("The dedicated Codex login has no ChatGPT account identifier.")
+
+
 def read_codex_access(home: Path, *, rejected_access: str | None = None) -> CodexAccess:
     login, _ = _current_login(home, rejected_access=rejected_access)
     if not login.account_id:

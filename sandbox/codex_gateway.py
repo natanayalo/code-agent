@@ -14,7 +14,12 @@ from typing import Any
 import httpx
 
 from sandbox.codex_lease import authorized_model
-from sandbox.codex_login import CodexAccess, CodexLoginError, read_codex_access
+from sandbox.codex_login import (
+    CodexAccess,
+    CodexLoginError,
+    read_codex_access,
+    validate_codex_login,
+)
 
 logger = logging.getLogger(__name__)
 _URL = "https://chatgpt.com/backend-api/codex/responses"
@@ -161,8 +166,7 @@ def main() -> None:
     host = socket.gethostbyname(socket.gethostname())
     if not _LEASE.is_dir() or not host or host.startswith("127."):
         raise RuntimeError("Missing private Codex gateway network or lease")
-    if not (_PROFILE / "auth.json").is_file():
-        raise RuntimeError("Missing dedicated Codex login")
+    validate_codex_login(_PROFILE)
     with httpx.Client(
         follow_redirects=False, trust_env=False, timeout=httpx.Timeout(30, read=90)
     ) as upstream:

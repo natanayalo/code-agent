@@ -10,10 +10,12 @@ from dataclasses import replace
 from pathlib import Path
 
 from orchestrator.nodes.provisioning import build_init_environment_node
+from orchestrator.provider_diagnostics import ProviderDiagnosticsService, resolve_execution_context
 from orchestrator.state import OrchestratorState
 from orchestrator.task_spec import build_task_spec
 from sandbox import WorkspaceManager
 from sandbox.capability import FileSystemAccessPolicy, NetworkEgressPolicy, SandboxCapabilityGrant
+from sandbox.codex_lease import MANAGED_CODEX_HOME_ENV
 from sandbox.native_agent_executor import (
     DockerNativeAgentExecutor,
     native_executor_workspace_handle,
@@ -23,6 +25,7 @@ from sandbox.secrets import SecretRegistry, SecretResolver
 from sandbox.trusted_context import TrustedSandboxExecutionContext
 from tests.integration.codex_managed_fake_gateway import MODEL, OUTPUT, save_login
 from workers import ShellWorker
+from workers.base import WorkerRequest
 
 
 class _OfflineExecutor(DockerNativeAgentExecutor):
@@ -126,6 +129,14 @@ def _exercise(tmp_path: Path, image: str, *, cancel: bool) -> None:
 def main() -> None:
     root = Path(os.environ["CODE_AGENT_CODEX_OFFLINE_WORKSPACE"])
     image = os.environ["CODE_AGENT_CODEX_OFFLINE_IMAGE"]
+    os.environ[MANAGED_CODEX_HOME_ENV] = str(root / "success" / "dedicated-login")
+    os.environ["CODE_AGENT_CODEX_AUTH_DIR"] = str(root / "absent-legacy-login")
+    context = resolve_execution_context(
+        object(), WorkerRequest(task_text="Read the fixture repository"), worker_type="codex"
+    )
+    credential_check = ProviderDiagnosticsService().check_credentials(context)
+    assert not credential_check.blocking and credential_check.probe_result == "unverified"
+    print("PASS: dispatch recognizes the managed login without a worker-local credential file.")
     _exercise(root / "success", image, cancel=False)
     print("PASS: lockfile-free scout reached Codex and recovered from a synthetic OAuth 401.")
     _exercise(root / "cancel", image, cancel=True)

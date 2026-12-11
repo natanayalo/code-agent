@@ -270,10 +270,9 @@ class CodexCliWorkerNativeMixin:
         )
 
     def _managed_codex_login_home(self) -> Path | None:
-        from sandbox.codex_lease import MANAGED_CODEX_HOME_ENV
+        from sandbox.codex_lease import managed_codex_login_home
 
-        value = os.environ.get(MANAGED_CODEX_HOME_ENV, "").strip()
-        return Path(value) if value else None
+        return managed_codex_login_home()
 
     def _build_native_command(
         self,
@@ -468,8 +467,6 @@ class CodexCliWorkerNativeMixin:
         task_id = request.task_id or request.session_id or "local"
         if hasattr(self, "ephemeral_store") and self.ephemeral_store is not None:
             self.ephemeral_store.refresh_task_ttl(task_id)
-
-        import os
 
         from sandbox.capability import (
             CapabilityGrantFactory,

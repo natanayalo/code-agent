@@ -12,6 +12,7 @@ from orchestrator.provider_diagnostics_types import (
     ProviderExecutionContext,
     VerificationScope,
 )
+from sandbox.codex_lease import managed_codex_login_home
 from sandbox.provider_bootstrap import (
     resolve_antigravity_provider_dir,
     resolve_codex_provider_dir,
@@ -303,6 +304,30 @@ def resolve_antigravity_token_path(*, adapter_env: Mapping[str, str] | None = No
     )
 
 
+def _check_managed_codex_credentials(
+    context: ProviderExecutionContext, home: Path
+) -> DiagnosticCheckResult:
+    if context.runtime_mode != "native_agent" or not context.is_container_execution:
+        return _unready(
+            "Managed ChatGPT authentication requires the native Codex container runtime.",
+            "Select the native_agent runtime for Codex.",
+        )
+    if not home.is_absolute() or any(char in str(home) for char in ",\r\n"):
+        return _unready(
+            "The managed Codex login bind path is invalid.",
+            "Set CODE_AGENT_CODEX_MANAGED_LOGIN_DIR to a valid absolute Docker host path.",
+        )
+    return DiagnosticCheckResult(
+        name="credentials",
+        category="credentials",
+        status="ready",
+        probe_result="unverified",
+        detail="The private Codex gateway verifies the dedicated ChatGPT login during startup.",
+        verification_scope="local_presence",
+        blocking=False,
+    )
+
+
 def check_codex_credentials(
     context: ProviderExecutionContext,
     secret_registry: SecretRegistry,
@@ -315,6 +340,9 @@ def check_codex_credentials(
     ephemeral_store: object | None = None,
 ) -> DiagnosticCheckResult:
     """Validate Codex credentials for either API key or ChatGPT OAuth mode."""
+    managed_home = managed_codex_login_home()
+    if managed_home is not None:
+        return _check_managed_codex_credentials(context, managed_home)
     if context.auth_mechanism == "api_key":
         env = os.environ if secret_env is None else secret_env
         referenced = _registered_api_key_check(
@@ -342,17 +370,10 @@ def check_codex_credentials(
 
     auth_file = resolve_codex_auth_path(adapter_env=adapter_env)
     if not auth_file.is_file():
-        return DiagnosticCheckResult(
-            name="credentials",
-            category="credentials",
-            status="unready",
-            detail="Codex OAuth auth.json not found in the configured auth directory.",
-            remediation=(
-                "Run: 'docker compose run --rm --no-deps worker codex login' "
-                "or set CODE_AGENT_CODEX_AUTH_DIR."
-            ),
-            verification_scope="local_presence",
-            blocking=True,
+        return _unready(
+            "Codex OAuth auth.json not found in the configured auth directory.",
+            "Run: 'docker compose run --rm --no-deps worker codex login' "
+            "or set CODE_AGENT_CODEX_AUTH_DIR.",
         )
     try:
         content = auth_file.read_text(encoding="utf-8").strip()
