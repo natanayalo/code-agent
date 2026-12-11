@@ -139,6 +139,8 @@ completed-task ledger; keep completed work here instead.
 
 ### Changed
 
+- Fix final response capture for managed read-only Codex scouts ([#504](https://github.com/natanayalo/code-agent/pull/504))
+
 - Skip automatic dependency setup for read-only scouts ([#503](https://github.com/natanayalo/code-agent/pull/503))
 
 - Connect managed Codex OAuth through renewable task leases ([#502](https://github.com/natanayalo/code-agent/pull/502))
