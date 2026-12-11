@@ -22,6 +22,7 @@ from orchestrator.provider_diagnostics_types import (
     SystemProviderDiagnosticsReport,
     compute_report_id,
 )
+from sandbox.codex_lease import managed_codex_login_home
 from sandbox.native_agent_executor import DEFAULT_NATIVE_AGENT_IMAGE
 from sandbox.secrets import DEFAULT_SECRET_REGISTRY, SecretRegistry
 from workers.base import FailureKind, WorkerRequest
@@ -87,6 +88,8 @@ def _resolve_auth_mechanism(
     secret_registry: SecretRegistry | None = None,
 ) -> str:
     if worker_type == "codex":
+        if managed_codex_login_home() is not None:
+            return "chatgpt_oauth"
         adapter = getattr(worker, "runtime_adapter", None)
         legacy_api_key_ref = {"openai_api_key", "openai_key"}
         if (
@@ -131,6 +134,10 @@ def _resolve_executor_image(
     manifest_sandbox: dict[str, Any],
     request_image: str | None,
 ) -> str:
+    if worker_type == "codex" and managed_codex_login_home() is not None:
+        configured_image = os.environ.get("CODE_AGENT_NATIVE_AGENT_EXECUTOR_IMAGE")
+        return configured_image or DEFAULT_NATIVE_AGENT_IMAGE
+
     manager = getattr(worker, "container_manager", None)
     worker_default = _optional_string(getattr(manager, "default_image", None))
     if worker_default and (worker_type == "openrouter" or runtime_mode in ("tool_loop", "shell")):

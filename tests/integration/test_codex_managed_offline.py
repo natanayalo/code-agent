@@ -2,13 +2,20 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import subprocess
 from dataclasses import replace
 from pathlib import Path
 
+from orchestrator.nodes.provisioning import build_init_environment_node
+from orchestrator.provider_diagnostics import ProviderDiagnosticsService, resolve_execution_context
+from orchestrator.state import OrchestratorState
+from orchestrator.task_spec import build_task_spec
+from sandbox import WorkspaceManager
 from sandbox.capability import FileSystemAccessPolicy, NetworkEgressPolicy, SandboxCapabilityGrant
+from sandbox.codex_lease import MANAGED_CODEX_HOME_ENV
 from sandbox.native_agent_executor import (
     DockerNativeAgentExecutor,
     native_executor_workspace_handle,
@@ -17,6 +24,8 @@ from sandbox.provider_bootstrap import ProviderBootstrap
 from sandbox.secrets import SecretRegistry, SecretResolver
 from sandbox.trusted_context import TrustedSandboxExecutionContext
 from tests.integration.codex_managed_fake_gateway import MODEL, OUTPUT, save_login
+from workers import ShellWorker
+from workers.base import WorkerRequest
 
 
 class _OfflineExecutor(DockerNativeAgentExecutor):
@@ -28,6 +37,28 @@ class _OfflineExecutor(DockerNativeAgentExecutor):
         if command[-1] == "sandbox.codex_gateway":
             command = [*command[:-1], "tests.integration.codex_managed_fake_gateway"]
         return super()._docker(command, timeout=timeout)
+
+
+def _initialize_scout(root: Path, workspace_id: str, task_id: str) -> None:
+    goal = "Read the fixture repository and report findings"
+    repo_url = "https://example.invalid/offline-scout"
+    constraints = {"task_type": "scout", "read_only": True}
+    state = OrchestratorState(
+        task={
+            "task_id": task_id,
+            "repo_url": repo_url,
+            "task_text": goal,
+            "constraints": constraints,
+        },
+        task_spec=build_task_spec(
+            task_text=goal, repo_url=repo_url, target_branch="master", constraints=constraints
+        ),
+        dispatch={"workspace_id": workspace_id},
+    )
+    node = build_init_environment_node(WorkspaceManager(root), ShellWorker(workspace_root=root))
+    result = asyncio.run(node(state))
+    assert result["result"] is None, getattr(result["result"], "summary", "")
+    assert any("skipped for scout" in update for update in result["progress_updates"])
 
 
 def _exercise(tmp_path: Path, image: str, *, cancel: bool) -> None:
@@ -43,6 +74,10 @@ def _exercise(tmp_path: Path, image: str, *, cancel: bool) -> None:
     request = native_executor_workspace_handle(
         workspace_path=workspace, repo_path=repo, task_id=task_id
     )
+    if not cancel:
+        (repo / "requirements.txt").write_text("synthetic-only\n", encoding="utf-8")
+        _initialize_scout(tmp_path, request.workspace_id, task_id)
+        assert not (repo / ".venv").exists()
     context = TrustedSandboxExecutionContext(
         grant=SandboxCapabilityGrant(
             network=NetworkEgressPolicy.ALLOWLISTED_HOSTS,
@@ -94,8 +129,16 @@ def _exercise(tmp_path: Path, image: str, *, cancel: bool) -> None:
 def main() -> None:
     root = Path(os.environ["CODE_AGENT_CODEX_OFFLINE_WORKSPACE"])
     image = os.environ["CODE_AGENT_CODEX_OFFLINE_IMAGE"]
+    os.environ[MANAGED_CODEX_HOME_ENV] = str(root / "success" / "dedicated-login")
+    os.environ["CODE_AGENT_CODEX_AUTH_DIR"] = str(root / "absent-legacy-login")
+    context = resolve_execution_context(
+        object(), WorkerRequest(task_text="Read the fixture repository"), worker_type="codex"
+    )
+    credential_check = ProviderDiagnosticsService().check_credentials(context)
+    assert not credential_check.blocking and credential_check.probe_result == "unverified"
+    print("PASS: dispatch recognizes the managed login without a worker-local credential file.")
     _exercise(root / "success", image, cancel=False)
-    print("PASS: real Codex CLI used the private gateway and recovered from a synthetic OAuth 401.")
+    print("PASS: lockfile-free scout reached Codex and recovered from a synthetic OAuth 401.")
     _exercise(root / "cancel", image, cancel=True)
     print("PASS: cancellation revoked the lease and cleaned up the disposable Docker network.")
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
@@ -20,6 +21,7 @@ from orchestrator.provider_diagnostics_types import (
     DiagnosticCheckResult,
     ProviderExecutionContext,
 )
+from sandbox.codex_lease import MANAGED_CODEX_HOME_ENV
 from sandbox.secrets import (
     RegisteredSecretDefinition,
     SecretExposurePolicy,
@@ -333,6 +335,56 @@ def test_codex_oauth_missing_auth_json(tmp_path: Path, monkeypatch: pytest.Monke
     assert res.blocking
     assert "auth.json not found" in res.detail
     assert "docker compose run --rm --no-deps worker codex login" in (res.remediation or "")
+
+
+def test_managed_codex_defers_login_check_to_gateway(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv(MANAGED_CODEX_HOME_ENV, str(tmp_path / "docker-host-only"))
+    monkeypatch.setenv("CODE_AGENT_CODEX_AUTH_DIR", str(tmp_path / "missing-legacy"))
+    worker = SimpleNamespace(
+        worker_type="codex", runtime_adapter=SimpleNamespace(auth_mode="api_key")
+    )
+    monkeypatch.setenv("CODE_AGENT_NATIVE_AGENT_EXECUTOR_IMAGE", "managed-executor")
+    context = resolve_execution_context(
+        worker,
+        WorkerRequest(
+            task_text="Read the repo",
+            runtime_manifest={"sandbox": {"native_executor_image": "legacy-executor"}},
+        ),
+    )
+    result = ProviderDiagnosticsService().check_credentials(context)
+
+    assert context.auth_mechanism == "chatgpt_oauth"
+    assert context.executor_image == "managed-executor"
+    assert result.probe_result == "unverified"
+    assert not result.blocking
+
+
+@pytest.mark.parametrize(
+    ("home", "runtime_mode", "container", "detail"),
+    [
+        ("relative", "native_agent", True, "bind path"),
+        ("comma,dir", "native_agent", True, "bind path"),
+        ("valid", "tool_loop", True, "container runtime"),
+        ("valid", "native_agent", False, "container runtime"),
+    ],
+)
+def test_managed_codex_rejects_invalid_executor_settings(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    home: str,
+    runtime_mode: str,
+    container: bool,
+    detail: str,
+) -> None:
+    path = home if home == "relative" else str(tmp_path / home)
+    monkeypatch.setenv(MANAGED_CODEX_HOME_ENV, path)
+    context = replace(_make_context(is_container_execution=container), runtime_mode=runtime_mode)
+    result = ProviderDiagnosticsService().check_credentials(context)
+
+    assert result.blocking
+    assert detail in result.detail
 
 
 def test_codex_oauth_valid_auth_json(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
