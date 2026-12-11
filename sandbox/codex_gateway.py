@@ -6,8 +6,9 @@ import json
 import logging
 import re
 import socket
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from itertools import chain
 from pathlib import Path
 from typing import Any
 
@@ -27,6 +28,32 @@ _PROFILE = Path("/run/code-agent/codex-login")
 _LEASE = Path("/run/code-agent/codex-lease")
 _MAX_BODY = 12 * 1024 * 1024
 _ACCESS_HEADERS = frozenset({"text/event-stream", "application/json"})
+
+
+_HEADERLESS_SSE_START = re.compile(rb"event:[ \t]*response\.created\r?\ndata:[ \t]*\{")
+_SSE_PROBE_BYTES = 128
+
+
+def _response_stream(response: httpx.Response) -> tuple[str, Iterable[bytes]] | None:
+    content_type = response.headers.get("content-type")
+    if content_type is not None:
+        media_type = content_type.split(";", 1)[0].strip().lower()
+        if media_type in _ACCESS_HEADERS:
+            return media_type, response.iter_bytes()
+        return None
+
+    # The ChatGPT endpoint sometimes omits the header on a valid Responses stream.
+    # Look only for its opening event and preserve all bytes consumed during the probe.
+    chunks = response.iter_bytes()
+    prefix = bytearray()
+    for chunk in chunks:
+        remaining = _SSE_PROBE_BYTES - len(prefix)
+        prefix.extend(chunk[:remaining])
+        if _HEADERLESS_SSE_START.match(prefix):
+            return "text/event-stream", chain((bytes(prefix), chunk[remaining:]), chunks)
+        if len(prefix) == _SSE_PROBE_BYTES or prefix.count(b"\n") >= 2:
+            break
+    return None
 
 
 class CodexGateway(ThreadingHTTPServer):
@@ -88,18 +115,19 @@ class _Handler(BaseHTTPRequestHandler):
         return body
 
     def _relay(self, response: httpx.Response, authorization: str) -> None:
-        content_type = response.headers.get("content-type", "").split(";", 1)[0].strip()
-        if content_type not in _ACCESS_HEADERS:
+        stream = _response_stream(response)
+        if stream is None:
             self._error(502, "Unexpected Codex response content type")
             return
         if not authorized_model(self.server.lease_dir, authorization):
             self._error(403, "Codex task lease expired")
             return
+        content_type, chunks = stream
         self.send_response(200)
         self.send_header("Content-Type", content_type)
         self.end_headers()
         try:
-            for chunk in response.iter_bytes():
+            for chunk in chunks:
                 if not authorized_model(self.server.lease_dir, authorization):
                     return
                 self.wfile.write(chunk)
