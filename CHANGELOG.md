@@ -139,6 +139,8 @@ completed-task ledger; keep completed work here instead.
 
 ### Changed
 
+- Skip automatic dependency setup for read-only scouts ([#503](https://github.com/natanayalo/code-agent/pull/503))
+
 - Connect managed Codex OAuth through renewable task leases ([#502](https://github.com/natanayalo/code-agent/pull/502))
 
 - [M29] Add mutation cohort reconciliation gate ([#416](https://github.com/natanayalo/code-agent/pull/416))
