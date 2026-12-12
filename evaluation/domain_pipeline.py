@@ -26,7 +26,6 @@ from orchestrator.nodes.ingestion import (
     classify_task,
     ingest_task,
     load_repo_profile_node,
-    plan_task,
 )
 from orchestrator.nodes.utils import _available_workers
 from orchestrator.nodes.verification import build_verify_result_node
@@ -57,7 +56,6 @@ class DomainEvaluationPipeline:
         self._classify_nodes: tuple[_DomainNode, ...] = (
             ingest_task,
             classify_task,
-            plan_task,
             load_repo_profile_node,
             build_generate_task_spec_and_route_node(available_workers=available_workers),
             check_approval,
