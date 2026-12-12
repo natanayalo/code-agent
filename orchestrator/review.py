@@ -24,6 +24,7 @@ from tools import ToolPermissionLevel
 from tools.numeric import coerce_positive_int_like
 from workers import Worker, WorkerRequest, WorkerRuntimeMode
 from workers.constants import DEFAULT_REVIEW_TIMEOUT_SECONDS
+from workers.prompt import build_draft_pr_handoff_section
 from workers.prompt_review import build_review_prompt
 from workers.review import ReviewFinding, ReviewResult, SuppressedReviewFinding
 from workers.review_context import pack_reviewer_context
@@ -496,13 +497,15 @@ def _build_review_prompt_for_state(state: OrchestratorState) -> str:
         session_state=_session_state_for_review_context(state),
     )
 
-    return build_review_prompt(
+    review_prompt = build_review_prompt(
         workspace_path=repo_path or Path("."),
         review_context_packet=review_context,
         reviewer_kind="independent_reviewer",
         task_text=state.normalized_task_text or state.task.task_text,
-        delivery_mode=state.task_spec.delivery_mode if state.task_spec else None,
     )
+    delivery_mode = state.task_spec.delivery_mode if state.task_spec else None
+    handoff = build_draft_pr_handoff_section(delivery_mode)
+    return f"{handoff}\n\n{review_prompt}" if handoff else review_prompt
 
 
 async def review_result(
