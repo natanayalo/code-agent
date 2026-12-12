@@ -191,6 +191,12 @@ Execution lifecycle:
 
 Current lifecycle boundaries:
 
+- The TaskSpec and routing planner also chooses a single run, a dependency plan,
+  or a clarification question. A timeout or invalid plan sends a scoped task
+  through one run and preserves any required clarification or approval. Check
+  `execution_planning` in the `task_spec_and_route_generated` timeline event
+  for the decision and fallback reason. An explicit worker or profile override
+  uses the deterministic path.
 - sequential decomposed tasks are supported
 - bounded two-node read-only fan-out is disabled by default and requires
   `CODE_AGENT_DECOMPOSED_FANOUT_ENABLED=true`
