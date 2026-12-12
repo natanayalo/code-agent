@@ -21,6 +21,7 @@ from apps.observability import (
 from orchestrator.hierarchical_budget import resolve_effective_review_repair_budget
 from orchestrator.review_completion import manual_review_handoff_update
 from orchestrator.state import OrchestratorState, is_task_read_only
+from orchestrator.verification import verification_report_for_review
 from tools import ToolPermissionLevel
 from tools.numeric import coerce_positive_int_like
 from workers import Worker, WorkerRequest, WorkerRuntimeMode
@@ -505,7 +506,7 @@ def _build_review_prompt_for_state(state: OrchestratorState) -> str:
         # T-065: Omit diff_text to encourage tool-based exploration as per user feedback.
         diff_text=None,
         commands_run=state.result.commands_run,  # type: ignore[union-attr]
-        verifier_report=state.verification.model_dump() if state.verification else None,
+        verifier_report=verification_report_for_review(state),
         session_state=_session_state_for_review_context(state),
     )
 

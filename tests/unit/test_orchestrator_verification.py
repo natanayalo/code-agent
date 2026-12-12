@@ -90,6 +90,9 @@ async def test_verifier_receives_code_check_evidence_and_uses_its_own_effort() -
     state.task.constraints.update(
         codex_reasoning_effort="medium", independent_verifier_codex_reasoning_effort="high"
     )
+    state.task.constraints["operator_post_worker_verification_commands"] = [
+        "private fixture command"
+    ]
     worker = AsyncMock()
     worker.run.return_value = WorkerResult(
         status="success", summary='{"status":"warning","summary":"A case is still missing."}'
@@ -99,7 +102,7 @@ async def test_verifier_receives_code_check_evidence_and_uses_its_own_effort() -
         state,
         worker_factory={"codex": worker},
         deterministic_verification={
-            "commands": ["ruff check changed.py"],
+            "commands": ["ruff check changed.py", "private fixture command"],
             "status": "passed",
             "exit_code": 0,
             "stdout_preview": "untrusted checker output",
@@ -110,6 +113,9 @@ async def test_verifier_receives_code_check_evidence_and_uses_its_own_effort() -
     assert '"exit_code": 0' in request.task_text
     assert '"ruff check changed.py"' in request.task_text
     assert "untrusted checker output" not in request.task_text
+    assert "private fixture command" not in request.task_text
+    assert "operator_post_worker_verification_commands" not in request.constraints
+    assert "Suggested Verification Commands" not in request.task_text
     assert request.constraints["codex_reasoning_effort"] == "high"
     assert state.task.constraints["codex_reasoning_effort"] == "medium"
     assert result == ("warning", "A case is still missing.", "verifier_findings")
