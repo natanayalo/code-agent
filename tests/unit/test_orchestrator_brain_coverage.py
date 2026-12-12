@@ -94,7 +94,9 @@ async def test_brain_previous_attempts_history_and_planner_exception():
     res_exploding = await brain_exploding.suggest_task_spec_and_route(
         state=state, task_spec=task_spec, available_workers=workers
     )
-    assert res_exploding is None
+    assert res_exploding is not None
+    assert res_exploding.execution_plan is None
+    assert res_exploding.plan_fallback_reason == "exception"
 
     # 2. Planner returns invalid json schema requiring tolerant coercion
     invalid_schema_payload = {
