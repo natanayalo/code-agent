@@ -11,6 +11,7 @@ from workers.prompt import (
     _fenced_text_block_lines,
     _fenced_text_block_overhead,
     build_build_test_section,
+    build_draft_pr_handoff_section,
 )
 from workers.prompt_workspace import _read_text_prefix, read_workspace_repo_guidance
 
@@ -133,6 +134,7 @@ def build_review_prompt(
     review_context_packet: str,
     reviewer_kind: str = "worker_self_review",
     task_text: str | None = None,
+    delivery_mode: str | None = None,
 ) -> str:
     """Assemble a review-only prompt separated from execution/tool-loop prompts."""
     # Reserve a small budget buffer for \n\n separators between prompt sections
@@ -168,6 +170,7 @@ def build_review_prompt(
 
     sections = [
         _REVIEW_ROLE_SECTION,
+        build_draft_pr_handoff_section(delivery_mode),
         guidance_section,
         build_test_context or "",
         "\n".join(task_lines),

@@ -214,6 +214,22 @@ def build_task_context_section(request: WorkerRequest) -> str:
     return "\n".join(lines)
 
 
+def build_draft_pr_handoff_section(delivery_mode: object) -> str:
+    """Explain the orchestrator-owned Draft PR stage to workspace agents."""
+    if delivery_mode != "draft_pr":
+        return ""
+    return (
+        "## Draft PR Handoff\n"
+        "Code Agent's delivery stage commits the patch, pushes the branch, and opens the "
+        "Draft PR after verification and review pass.\n"
+        "- Coding: leave the tested patch in the workspace and summarize the changes and checks. "
+        "Leave branch creation, commits, pushes, and publication to the delivery stage.\n"
+        "- Verification and review: assess the patch against the task and report actual patch "
+        "or check failures. An uncommitted patch, unavailable GitHub tooling, and the absence "
+        "of a published branch or Draft PR are expected at this stage and outside the verdict."
+    )
+
+
 def build_runtime_manifest_section(request: WorkerRequest) -> str:
     """Render the worker-visible runtime operating contract."""
     if not request.runtime_manifest:
@@ -397,6 +413,7 @@ def build_system_prompt(
 
     sections = [
         build_role_description_section(request),
+        build_draft_pr_handoff_section((request.task_spec or {}).get("delivery_mode")),
         build_scout_overlay_section(request),
         build_available_tools_section(tool_registry, tool_client, allowed_tool_names)
         if not is_native
