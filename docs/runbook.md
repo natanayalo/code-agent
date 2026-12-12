@@ -191,6 +191,12 @@ Execution lifecycle:
 
 Current lifecycle boundaries:
 
+- The TaskSpec and routing planner also chooses a single run, a dependency plan,
+  or a clarification question. A timeout or invalid plan sends a scoped task
+  through one run and preserves any required clarification or approval. Check
+  `execution_planning` in the `task_spec_and_route_generated` timeline event
+  for the decision and fallback reason. An explicit worker or profile override
+  uses the deterministic path.
 - sequential decomposed tasks are supported
 - bounded two-node read-only fan-out is disabled by default and requires
   `CODE_AGENT_DECOMPOSED_FANOUT_ENABLED=true`
@@ -556,6 +562,13 @@ procedure are recorded in the
 [Temporal cutover archive](archive/temporal_cutover.md).
 
 ## Re-run work safely
+
+Automatic Poetry setup creates the project's `.venv` and uses a temporary
+Poetry configuration directory. For changes limited to Markdown under `docs/`,
+independent review starts with the patch, changed paths, and recorded checks.
+For Draft PR tasks, workers leave a tested patch for the delivery stage.
+The delivery stage commits and pushes the patch and opens the Draft PR after
+verification and independent review pass.
 
 Use replay endpoint instead of manually cloning task rows:
 

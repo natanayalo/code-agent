@@ -71,8 +71,14 @@ requires = ["poetry-core>=1.0.0"]
 build-backend = "poetry.core.masonry.api"
 """
     (repo_path / "pyproject.toml").write_text(pyproject, encoding="utf-8")
-    # We don't create a real lockfile, we'll use allow_non_reproducible_install=True
-    # to trigger 'poetry install' which will generate one.
+    (repo_path / "poetry.lock").write_text(
+        'package = []\n\n[metadata]\nlock-version = "2.1"\npython-versions = "^3.12"\n'
+        'content-hash = "34e39677d8527182346093002688d17a5d2fc204b9eb3e094b2e6ac519028228"\n',
+        encoding="utf-8",
+    )
+    (repo_path / ".gitignore").write_text(".venv/\n", encoding="utf-8")
+    (repo_path / "docs").mkdir()
+    (repo_path / "docs/status.md").write_text("# Status\n", encoding="utf-8")
 
     _run_git(["git", "add", "."], cwd=repo_path)
     _run_git(
@@ -131,7 +137,6 @@ async def test_init_environment_integration_poetry(tmp_path: Path, monkeypatch):
             "task_id": task_id,
             "repo_url": f"file://{source_repo.resolve()}",
             "task_text": "Setup the environment",
-            "constraints": {"allow_non_reproducible_install": True},
         },
         dispatch={"workspace_id": workspace.workspace_id},
     )
@@ -146,12 +151,12 @@ async def test_init_environment_integration_poetry(tmp_path: Path, monkeypatch):
         stderr = getattr(res, "stderr", "n/a") if res else "n/a"
         pytest.fail(f"init_environment failed: {summary}\nSTDOUT: {stdout}\nSTDERR: {stderr}")
 
-    # Check that poetry.toml was created (persistent config)
-    poetry_toml_path = workspace.workspace_path / "poetry.toml"
-    assert poetry_toml_path.exists(), "poetry.toml should be created in the workspace"
-
-    content = poetry_toml_path.read_text(encoding="utf-8")
-    assert "in-project = true" in content, "poetry.toml should have in-project = true"
+    assert not (workspace.repo_path / "poetry.toml").exists()
+    assert not (workspace.repo_path / ".config/pypoetry/config.toml").exists()
+    (workspace.repo_path / "docs/status.md").write_text("# Status\nPilot note.\n", encoding="utf-8")
+    assert _run_git(["git", "status", "--porcelain"], cwd=workspace.repo_path) == (
+        "M docs/status.md"
+    )
 
     # Check that .venv was created
     venv_path = workspace.workspace_path / ".venv"

@@ -8,9 +8,9 @@ import logging
 import re
 from collections.abc import Mapping
 from enum import Enum
-from typing import Any, Final, Protocol, cast, get_args
+from typing import Any, Final, Literal, Protocol, cast, get_args
 
-from pydantic import Field, field_validator
+from pydantic import Field, PrivateAttr, ValidationError, field_validator
 
 from apps.observability import (
     add_current_span_event,
@@ -293,7 +293,7 @@ def _coerce_unified_suggestion_tolerant(
     rationale = (
         rationale_raw.strip() if isinstance(rationale_raw, str) and rationale_raw.strip() else None
     )
-    return UnifiedOrchestratorSuggestion(
+    suggestion = UnifiedOrchestratorSuggestion(
         assumptions=_coerce_string_list(payload.get("assumptions")),
         acceptance_criteria=_coerce_string_list(payload.get("acceptance_criteria")),
         non_goals=_coerce_string_list(payload.get("non_goals")),
@@ -320,6 +320,12 @@ def _coerce_unified_suggestion_tolerant(
         ),
         rationale=rationale,
     )
+    if (plan := payload.get("execution_plan")) is not None:
+        try:
+            suggestion.execution_plan = ExecutionPlanSuggestion.model_validate(plan)
+        except ValidationError:
+            suggestion._plan_fallback_reason = "invalid_plan"
+    return suggestion
 
 
 def _unwrap_payload_wrapper(payload: Mapping[str, Any]) -> Mapping[str, Any]:
@@ -362,6 +368,7 @@ def _looks_like_unified_payload(payload: Mapping[str, Any]) -> bool:
         "suggested_profile",
         "suggested_retry_strategy",
         "rationale",
+        "execution_plan",
     }
     return bool(expected_keys.intersection(payload.keys()))
 
@@ -447,6 +454,20 @@ class TaskSpecBrainSuggestion(OrchestratorModel):
     rationale: str | None = None
 
 
+class ProposedPlanStep(OrchestratorModel):
+    step_id: str
+    title: str
+    expected_outcome: str
+    kind: Literal["inspect", "implement", "verify"]
+    depends_on: list[str]
+
+
+class ExecutionPlanSuggestion(OrchestratorModel):
+    shape: Literal["single", "split", "clarify"]
+    steps: list[ProposedPlanStep]
+    question: str | None
+
+
 class TaskSpecBrainMergeReport(OrchestratorModel):
     """Audit details about how brain suggestions were applied or ignored."""
 
@@ -461,6 +482,8 @@ class TaskSpecBrainMergeReport(OrchestratorModel):
     ignored_fields: list[str] = Field(default_factory=list)
     rationale: str | None = None
     error: str | None = None
+    execution_plan: ExecutionPlanSuggestion | None = Field(default=None, exclude=True)
+    execution_plan_error: str | None = Field(default=None, exclude=True)
 
 
 class RouteBrainSuggestion(OrchestratorModel):
@@ -500,6 +523,12 @@ class UnifiedOrchestratorSuggestion(OrchestratorModel):
     suggested_profile: str | None = None
     suggested_retry_strategy: str | None = None
     rationale: str | None = None
+    execution_plan: ExecutionPlanSuggestion | None = None
+    _plan_fallback_reason: str | None = PrivateAttr(default=None)
+
+    @property
+    def plan_fallback_reason(self) -> str | None:
+        return self._plan_fallback_reason
 
     @field_validator("suggested_worker", mode="before", check_fields=False)
     @classmethod
@@ -1241,11 +1270,19 @@ class RuleBasedOrchestratorBrain:
         context_json = json.dumps(_to_serializable(prompt_payload), sort_keys=True, default=str)
         prompt = (
             "Suggest TaskSpec enrichments and best route recommendation.\n\n"
+            "Also select execution_plan.shape: single, split, or clarify. Use single for a "
+            "clear bounded edit even if it requests checks, review, or a Draft PR. Use split "
+            "only when separate workspace steps have real dependencies. List those steps in "
+            "order with unique IDs, explicit dependencies, and inspect, implement, or verify "
+            "kinds. Use clarify only for a missing decision that would change the work, with "
+            "one concrete question. Single and clarify use empty steps. Single and split use "
+            "a null question. The plan inherits all workspace and delivery restrictions.\n\n"
             "Context JSON:\n"
             f"{context_json}\n"
         )
 
         planners = self._get_all_planners()
+        plan_fallback_reason = "no_planner"
         if planners:
             result: WorkerResult | None = None
             constraints = dict(state.task.constraints)
@@ -1383,42 +1420,26 @@ class RuleBasedOrchestratorBrain:
                             rationale=unified.rationale,
                         ),
                     )
-                    return UnifiedOrchestratorSuggestion(
-                        assumptions=task_suggestion.assumptions,
-                        acceptance_criteria=task_suggestion.acceptance_criteria,
-                        non_goals=task_suggestion.non_goals,
-                        clarification_questions=task_suggestion.clarification_questions,
-                        verification_commands=task_suggestion.verification_commands,
-                        suggested_risk_level=task_suggestion.suggested_risk_level,
-                        suggested_task_type=task_suggestion.suggested_task_type,
-                        suggested_delivery_mode=task_suggestion.suggested_delivery_mode,
-                        suggested_delivery_branch=task_suggestion.suggested_delivery_branch,
-                        suggested_pr_title=task_suggestion.suggested_pr_title,
-                        suggested_pr_body=task_suggestion.suggested_pr_body,
+                    suggestion = UnifiedOrchestratorSuggestion(
+                        **task_suggestion.model_dump(),
                         suggested_worker=unified.suggested_worker,
                         suggested_profile=unified.suggested_profile,
                         suggested_retry_strategy=unified.suggested_retry_strategy,
-                        rationale=task_suggestion.rationale,
+                        execution_plan=unified.execution_plan,
                     )
+                    suggestion._plan_fallback_reason = unified.plan_fallback_reason
+                    return suggestion
                 set_current_span_attribute("code_agent.brain.payload_source", payload_source)
+                plan_fallback_reason = "invalid_plan"
+            elif planner_failures:
+                plan_fallback_reason = planner_failures[-1]["reason_code"]
 
-        if any(
+        if planners or any(
             getattr(task_suggestion, field)
             for field in type(task_suggestion).model_fields
             if field != "rationale"
         ):
-            return UnifiedOrchestratorSuggestion(
-                assumptions=task_suggestion.assumptions,
-                acceptance_criteria=task_suggestion.acceptance_criteria,
-                non_goals=task_suggestion.non_goals,
-                clarification_questions=task_suggestion.clarification_questions,
-                verification_commands=task_suggestion.verification_commands,
-                suggested_risk_level=task_suggestion.suggested_risk_level,
-                suggested_task_type=task_suggestion.suggested_task_type,
-                suggested_delivery_mode=task_suggestion.suggested_delivery_mode,
-                suggested_delivery_branch=task_suggestion.suggested_delivery_branch,
-                suggested_pr_title=task_suggestion.suggested_pr_title,
-                suggested_pr_body=task_suggestion.suggested_pr_body,
-                rationale=task_suggestion.rationale,
-            )
+            suggestion = UnifiedOrchestratorSuggestion(**task_suggestion.model_dump())
+            suggestion._plan_fallback_reason = plan_fallback_reason
+            return suggestion
         return None

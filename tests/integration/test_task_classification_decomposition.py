@@ -1,255 +1,247 @@
-"""Integration tests proving negated refactor instructions avoid architectural decomposition.
-
-Covers the full path from ingestion normalization, classification, TaskSpec generation,
-complexity reasoning, planning node execution, through downstream decomposition.
-"""
+"""Verify model planning, deterministic fallback, and durable plan restoration."""
 
 from __future__ import annotations
 
+from unittest.mock import AsyncMock
+
 import pytest
 
+from db.enums import TimelineEventType
+from orchestrator.brain import RuleBasedOrchestratorBrain
 from orchestrator.decomposition import decompose_task_plan
-from orchestrator.nodes.ingestion import classify_task, ingest_task, plan_task
-from orchestrator.state import OrchestratorState, TaskPlan, TaskRequest
-from orchestrator.task_spec import build_task_spec_for_request
+from orchestrator.execution_resume_service import restore_task_plan_from_events
+from orchestrator.graph import build_generate_task_spec_and_route_node, check_approval
+from orchestrator.nodes.ingestion import classify_task, ingest_task
+from orchestrator.repo_profile import RepoProfile
+from orchestrator.state import OrchestratorState, TaskSpec
+from workers import WorkerResult
+
+PILOT_TASK = (
+    "Add the M32-6 note to docs/status.md for review, run git diff --check, and deliver a Draft PR."
+)
 
 
-def test_negated_refactor_bugfix_avoids_architectural_decomposition() -> None:
-    """A bugfix containing 'Do not refactor adjacent logic' must avoid decomposition."""
-    task_text = (
-        "Fix zero banked free transfers handling in fpl_horizon/planning/optimizer.py, "
-        "add deterministic regression coverage, and deliver a draft PR. "
-        "Do NOT refactor adjacent logic."
-    )
-    initial_state = OrchestratorState.model_validate(
-        {
-            "task": TaskRequest(
-                task_id="task-test-negated",
-                task_text=task_text,
-                repo_url="https://github.com/natanayalo/fpl-horizon",
-                branch="master",
-            ),
+def _state(text: str) -> OrchestratorState:
+    state = OrchestratorState(
+        task={
+            "task_text": text,
+            "repo_url": "https://github.com/natanayalo/code-agent",
+            "branch": "master",
         }
     )
+    state.normalized_task_text = ingest_task(state)["normalized_task_text"]
+    state.task_kind = classify_task(state)["task_kind"]
+    return state
 
-    # 1. Ingestion / normalization
-    ingest_result = ingest_task(initial_state)
-    state = initial_state.model_copy(
-        update={"normalized_task_text": ingest_result["normalized_task_text"]}
+
+def _proposal(shape: str, *, question: str | None = None, steps: list | None = None) -> dict:
+    return {"shape": shape, "steps": steps or [], "question": question}
+
+
+def _planner(proposal: dict) -> AsyncMock:
+    worker = AsyncMock()
+    worker.run.return_value = WorkerResult(
+        status="success", summary="Planning complete", json_payload={"execution_plan": proposal}
     )
+    return worker
 
-    # 2. Classification
-    classify_result = classify_task(state)
-    assert classify_result["task_kind"] == "implementation"
-    assert classify_result["task_kind"] != "architecture"
-    state = state.model_copy(update={"task_kind": classify_result["task_kind"]})
 
-    # 3. Planning node (planning skipped because kind is implementation and no multi-file)
-    plan_result = plan_task(state)
-    assert plan_result["task_plan"] is None
-    assert "planning skipped: task is straightforward" in plan_result["progress_updates"][-1]
-    task_plan = (
-        TaskPlan.model_validate(plan_result["task_plan"])
-        if plan_result["task_plan"] is not None
-        else None
+def _node(planner: AsyncMock | None):
+    brain = RuleBasedOrchestratorBrain(planner_worker=planner) if planner is not None else None
+    return build_generate_task_spec_and_route_node(frozenset({"codex"}), orchestrator_brain=brain)
+
+
+def _planning(response: dict) -> dict:
+    event = response["timeline_events"][0]
+    assert event.event_type == TimelineEventType.TASK_SPEC_AND_ROUTE_GENERATED
+    return event.payload["execution_planning"]
+
+
+@pytest.mark.asyncio
+async def test_pilot_note_with_review_in_scope_runs_once() -> None:
+    state = _state(PILOT_TASK)
+    assert state.task_kind == "ambiguous"
+    worker = _planner(_proposal("single"))
+    response = await _node(worker)(state)
+    assert response["task_plan"] is None
+    assert _planning(response) == {"shape": "single", "source": "model"}
+    assert response["task_spec"]["delivery_mode"] == "draft_pr"
+    worker.run.assert_awaited_once()
+    request = worker.run.await_args.args[0]
+    assert "execution_plan" in request.response_schema["properties"]
+    assert request.constraints["read_only"] is True
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("error", ["timeout", "invalid_plan", "invalid_schema", "long_node_id"])
+async def test_planner_failure_falls_back_to_a_single_run(error: str) -> None:
+    patch_id = "a" * 256 if error == "long_node_id" else "1"
+    worker = _planner(
+        _proposal(
+            "split",
+            steps=[
+                {
+                    "step_id": patch_id,
+                    "title": "Patch",
+                    "expected_outcome": "Change",
+                    "kind": "implement",
+                    "depends_on": ["2"] if error == "invalid_plan" else [],
+                },
+                {
+                    "step_id": "2",
+                    "title": "Check",
+                    "expected_outcome": "Checked",
+                    "kind": "verify",
+                    "depends_on": [patch_id],
+                },
+            ],
+        )
     )
-    state = state.model_copy(update={"task_plan": task_plan})
+    if error == "timeout":
+        worker.run.side_effect = TimeoutError
+    elif error == "invalid_schema":
+        worker = _planner(_proposal("unknown"))
+    response = await _node(worker)(_state(PILOT_TASK))
+    assert response["task_plan"] is None
+    assert _planning(response) == {
+        "shape": "single",
+        "source": "fallback",
+        "fallback_reason": "timeout" if error == "timeout" else "invalid_plan",
+    }
 
-    # 4. TaskSpec generation
-    task_spec = build_task_spec_for_request(
-        state.task,
-        task_kind=state.task_kind,
-        task_plan=state.task_plan,
+
+@pytest.mark.asyncio
+async def test_valid_model_split_is_restored_and_keeps_broker_scope() -> None:
+    worker = _planner(
+        _proposal(
+            "split",
+            steps=[
+                {
+                    "step_id": "patch",
+                    "title": "Update API and tests",
+                    "expected_outcome": "Patch ready",
+                    "kind": "implement",
+                    "depends_on": [],
+                },
+                {
+                    "step_id": "check",
+                    "title": "Exercise the changed API",
+                    "expected_outcome": "Tests pass",
+                    "kind": "verify",
+                    "depends_on": ["patch"],
+                },
+            ],
+        )
     )
-    assert task_spec.task_type == "bugfix"
-    assert task_spec.task_type != "refactor"
-    state = state.model_copy(update={"task_spec": task_spec})
+    response = await _node(worker)(_state("Update the API and deliver a Draft PR."))
+    assert _planning(response) == {"shape": "split", "source": "model"}
+    plan = restore_task_plan_from_events(response["timeline_events"])
+    assert plan is not None
+    assert plan.model_dump() == response["task_plan"]
+    spec = TaskSpec.model_validate(response["task_spec"])
+    split = decompose_task_plan(plan, spec)
+    assert split.status == "decomposed"
+    assert [node.depends_on for node in split.nodes] == [[], ["patch"]]
+    assert all(node.task_spec.repo_url == spec.repo_url for node in split.nodes)
+    assert all(node.task_spec.delivery_mode == "draft_pr" for node in split.nodes)
 
-    # 5. Downstream decomposition: not required because task_plan is None
-    decomp_result = decompose_task_plan(state.task_plan, task_spec)
-    assert decomp_result.status == "not_required"
-    assert decomp_result.reason == "task_plan_not_required"
-    assert len(decomp_result.nodes) == 0
 
-
-def test_affirmative_refactor_triggers_architectural_decomposition() -> None:
-    """An affirmative refactoring request must produce a decomposed plan."""
-    task_text = "Refactor architecture across files in orchestrator"
-    initial_state = OrchestratorState.model_validate(
-        {
-            "task": TaskRequest(
-                task_id="task-test-affirmative",
-                task_text=task_text,
-                repo_url="https://github.com/natanayalo/code-agent",
-                branch="master",
-            ),
-        }
+@pytest.mark.asyncio
+async def test_split_steps_are_checked_against_repository_protected_paths() -> None:
+    state = _state("Update the event handler and deliver a Draft PR.")
+    state.repo_profile = RepoProfile(protected_paths=["private/config.yml"])
+    worker = _planner(
+        _proposal(
+            "split",
+            steps=[
+                {
+                    "step_id": "patch",
+                    "title": "Update private/config.yml",
+                    "expected_outcome": "Patch ready",
+                    "kind": "implement",
+                    "depends_on": [],
+                },
+                {
+                    "step_id": "verify",
+                    "title": "Check event handling",
+                    "expected_outcome": "Checks pass",
+                    "kind": "verify",
+                    "depends_on": ["patch"],
+                },
+            ],
+        )
     )
+    response = await _node(worker)(state)
+    assert _planning(response)["shape"] == "split"
+    assert response["task_spec"]["requires_permission"]
+    assert response["task_spec"]["permission_reason"] == "Task may affect protected paths"
 
-    # 1. Ingestion / normalization
-    ingest_result = ingest_task(initial_state)
-    state = initial_state.model_copy(
-        update={"normalized_task_text": ingest_result["normalized_task_text"]}
+
+@pytest.mark.asyncio
+async def test_clarification_question_is_durable() -> None:
+    worker = _planner(_proposal("clarify", question="Which endpoint should change?"))
+    response = await _node(worker)(_state("Change the endpoint response."))
+    assert response["task_spec"]["requires_clarification"]
+    assert response["task_spec"]["clarification_questions"] == ["Which endpoint should change?"]
+    assert response["task_plan"] is None
+    assert _planning(response)["source"] == "model"
+
+
+@pytest.mark.asyncio
+async def test_planner_failure_preserves_existing_clarification() -> None:
+    worker = _planner(_proposal("single"))
+    worker.run.side_effect = TimeoutError
+    response = await _node(worker)(_state("Fix it"))
+    assert response["task_spec"]["requires_clarification"]
+    assert response["task_plan"] is None
+    assert _planning(response) == {
+        "shape": "clarify",
+        "source": "task_spec",
+        "fallback_reason": "timeout",
+    }
+
+
+@pytest.mark.asyncio
+async def test_planner_failure_preserves_existing_approval_gate() -> None:
+    worker = _planner(_proposal("single"))
+    worker.run.side_effect = TimeoutError
+    state = _state("Delete all generated files in the project and deliver a Draft PR.")
+    response = await _node(worker)(state)
+    contract = state.model_copy(
+        update={"task_spec": TaskSpec.model_validate(response["task_spec"])}
     )
-
-    # 2. Classification
-    classify_result = classify_task(state)
-    assert classify_result["task_kind"] == "architecture"
-    state = state.model_copy(update={"task_kind": classify_result["task_kind"]})
-
-    # 3. Planning node
-    plan_result = plan_task(state)
-    assert plan_result["task_plan"] is not None
-    assert plan_result["task_plan"]["triggered"] is True
-    assert plan_result["task_plan"]["complexity_reason"] == "architectural_task"
-    task_plan = TaskPlan.model_validate(plan_result["task_plan"])
-    state = state.model_copy(update={"task_plan": task_plan})
-
-    # 4. TaskSpec generation
-    task_spec = build_task_spec_for_request(
-        state.task,
-        task_kind=state.task_kind,
-        task_plan=state.task_plan,
-    )
-    assert task_spec.task_type == "refactor"
-    state = state.model_copy(update={"task_spec": task_spec})
-
-    # 5. Downstream decomposition
-    decomp_result = decompose_task_plan(state.task_plan, task_spec)
-    assert decomp_result.status == "decomposed"
-    assert len(decomp_result.nodes) == 3
+    approval = check_approval(contract)
+    assert approval["approval"]["required"]
+    assert _planning(response)["shape"] == "single"
 
 
-def test_mixed_refactor_and_negation_triggers_architectural_decomposition() -> None:
-    """A task with both negative restrictions and affirmative refactoring requests decomposes."""
-    task_text = (
-        "Do not refactor the database layer. Refactor architecture across files in orchestrator."
-    )
-    initial_state = OrchestratorState.model_validate(
-        {
-            "task": TaskRequest(
-                task_id="task-test-mixed",
-                task_text=task_text,
-                repo_url="https://github.com/natanayalo/code-agent",
-                branch="master",
-            ),
-        }
-    )
-
-    # 1. Ingestion / normalization
-    ingest_result = ingest_task(initial_state)
-    state = initial_state.model_copy(
-        update={"normalized_task_text": ingest_result["normalized_task_text"]}
-    )
-
-    # 2. Classification
-    classify_result = classify_task(state)
-    assert classify_result["task_kind"] == "architecture"
-    state = state.model_copy(update={"task_kind": classify_result["task_kind"]})
-
-    # 3. Planning node
-    plan_result = plan_task(state)
-    assert plan_result["task_plan"] is not None
-    assert plan_result["task_plan"]["triggered"] is True
-    assert plan_result["task_plan"]["complexity_reason"] == "architectural_task"
-    task_plan = TaskPlan.model_validate(plan_result["task_plan"])
-    state = state.model_copy(update={"task_plan": task_plan})
-
-    # 4. TaskSpec generation
-    task_spec = build_task_spec_for_request(
-        state.task,
-        task_kind=state.task_kind,
-        task_plan=state.task_plan,
-    )
-    assert task_spec.task_type == "refactor"
-    state = state.model_copy(update={"task_spec": task_spec})
-
-    # 5. Downstream decomposition
-    decomp_result = decompose_task_plan(state.task_plan, task_spec)
-    assert decomp_result.status == "decomposed"
-    assert len(decomp_result.nodes) == 3
-
-
-def test_contrastive_redesign_request_triggers_architectural_decomposition() -> None:
-    """A redesign after a contrastive conjunction remains an affirmative request."""
-    task_text = "Do not refactor the database layer but redesign the task parser."
-    state = OrchestratorState.model_validate(
-        {
-            "task": TaskRequest(
-                task_id="task-test-contrastive",
-                task_text=task_text,
-                repo_url="https://github.com/natanayalo/code-agent",
-                branch="master",
-            ),
-        }
-    )
-
-    ingest_result = ingest_task(state)
-    state = state.model_copy(update={"normalized_task_text": ingest_result["normalized_task_text"]})
-    classify_result = classify_task(state)
-    assert classify_result["task_kind"] == "architecture"
-    state = state.model_copy(update={"task_kind": classify_result["task_kind"]})
-
-    plan_result = plan_task(state)
-    assert plan_result["task_plan"] is not None
-    task_plan = TaskPlan.model_validate(plan_result["task_plan"])
-    state = state.model_copy(update={"task_plan": task_plan})
-
-    task_spec = build_task_spec_for_request(
-        state.task,
-        task_kind=state.task_kind,
-        task_plan=state.task_plan,
-    )
-    assert task_spec.task_type == "refactor"
-    assert decompose_task_plan(task_plan, task_spec).status == "decomposed"
-
-
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("task_text", "expected_type"),
+    ("text", "task_kind", "spec_type"),
     [
-        ("Fix memory leak in planning engine without refactoring.", "bugfix"),
-        ("Fix solver constraint error. Avoid refactoring adjacent modules.", "bugfix"),
-        ("Fix bug in optimizer. Never restructure existing models.", "bugfix"),
+        ("Fix a bug in optimizer.py. Do NOT refactor adjacent logic.", "implementation", "bugfix"),
+        ("Fix memory leak in planning engine without refactoring.", "implementation", "bugfix"),
+        ("Fix solver error. Avoid refactoring adjacent modules.", "implementation", "bugfix"),
+        ("Fix bug in optimizer. Never restructure existing models.", "implementation", "bugfix"),
+        ("Refactor architecture across files in orchestrator", "architecture", "refactor"),
+        (
+            "Do not refactor the database layer. Refactor architecture across files.",
+            "architecture",
+            "refactor",
+        ),
+        (
+            "Do not refactor the database layer but redesign the task parser.",
+            "architecture",
+            "refactor",
+        ),
     ],
 )
-def test_negative_phrasing_variations_avoid_architectural_decomposition(
-    task_text: str,
-    expected_type: str,
+async def test_existing_classification_does_not_decide_execution_shape(
+    text: str, task_kind: str, spec_type: str
 ) -> None:
-    """Various phrasing styles for refactoring restrictions consistently avoid decomposition."""
-    state = OrchestratorState.model_validate(
-        {
-            "task": TaskRequest(
-                task_id="task-test-phrasing",
-                task_text=task_text,
-                repo_url="https://github.com/natanayalo/code-agent",
-                branch="master",
-            ),
-        }
-    )
-
-    ingest_result = ingest_task(state)
-    state = state.model_copy(update={"normalized_task_text": ingest_result["normalized_task_text"]})
-
-    classify_result = classify_task(state)
-    assert classify_result["task_kind"] == "implementation"
-    state = state.model_copy(update={"task_kind": classify_result["task_kind"]})
-
-    plan_result = plan_task(state)
-    assert plan_result["task_plan"] is None
-    task_plan = (
-        TaskPlan.model_validate(plan_result["task_plan"])
-        if plan_result["task_plan"] is not None
-        else None
-    )
-    state = state.model_copy(update={"task_plan": task_plan})
-
-    task_spec = build_task_spec_for_request(
-        state.task,
-        task_kind=state.task_kind,
-        task_plan=state.task_plan,
-    )
-    assert task_spec.task_type == expected_type
-
-    decomp_result = decompose_task_plan(state.task_plan, task_spec)
-    assert decomp_result.status == "not_required"
+    state = _state(text)
+    response = await _node(None)(state)
+    assert state.task_kind == task_kind
+    assert response["task_spec"]["task_type"] == spec_type
+    assert response["task_plan"] is None
+    assert _planning(response)["shape"] == "single"

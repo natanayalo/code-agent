@@ -81,6 +81,46 @@ async def test_run_independent_verifier_uses_native_read_only_request() -> None:
     assert request.runtime_mode == WorkerRuntimeMode.NATIVE_AGENT
     assert request.budget["worker_timeout_seconds"] == 90
     assert "read-only mode" in request.task_text.lower()
+    assert "Mandatory Baseline" in kwargs["system_prompt"]
+
+
+@pytest.mark.anyio
+async def test_documentation_verifier_uses_the_patch_and_completed_checks() -> None:
+    state = _state()
+    state.result = WorkerResult(
+        status="success",
+        summary="Updated the pilot note.",
+        files_changed=["docs/status.md"],
+        diff_text="diff --git a/docs/status.md b/docs/status.md\n+Pilot note.",
+    )
+    mock_worker = AsyncMock()
+    mock_worker.run.return_value = WorkerResult(
+        status="success", summary='{"status":"failed","summary":"Pilot note is incomplete."}'
+    )
+
+    result = await verification_module.run_independent_verifier(
+        state,
+        worker_factory={"codex": mock_worker},
+        deterministic_verification={
+            "commands": ["git diff --check"],
+            "status": "passed",
+            "exit_code": 0,
+            "stdout_preview": "untrusted output omitted from the review packet",
+        },
+    )
+
+    args, kwargs = mock_worker.run.call_args
+    request = args[0]
+    assert request.read_only is True
+    assert request.budget["worker_timeout_seconds"] == 90
+    assert "Verify the requested content, accuracy, and file scope" in kwargs["system_prompt"]
+    assert "Mandatory Baseline" not in request.task_text
+    assert "- docs/status.md" in request.task_text
+    assert "+Pilot note." in request.task_text
+    assert '"status": "passed"' in request.task_text
+    assert '"git diff --check"' in request.task_text
+    assert "untrusted output omitted" not in request.task_text
+    assert result == ("failed", "Pilot note is incomplete.", None)
 
 
 @pytest.mark.anyio

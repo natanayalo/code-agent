@@ -277,77 +277,6 @@ def test_build_worker_request_combines_verifier_and_review_repair_handoff_text()
     assert "Review repair follow-up task" in request.task_text
 
 
-def test_plan_task_skips_simple_tasks():
-    state = OrchestratorState.model_validate(
-        {"task": {"task_text": "Add a helper"}, "task_kind": "implementation"}
-    )
-
-    res = plan_task(state)
-
-    assert res["current_step"] == "plan_task"
-    assert res["task_plan"] is None
-    assert res["progress_updates"][-1] == "planning skipped: task is straightforward"
-
-
-def test_plan_task_generates_plan_for_complex_tasks():
-    state = OrchestratorState.model_validate(
-        {
-            "task": {"task_text": "Refactor architecture across files"},
-            "task_kind": "architecture",
-            "normalized_task_text": "Refactor architecture across files",
-        }
-    )
-
-    res = plan_task(state)
-
-    assert res["current_step"] == "plan_task"
-    assert res["task_plan"]["triggered"] is True
-    assert res["task_plan"]["complexity_reason"] == "architectural_task"
-    assert len(res["task_plan"]["steps"]) == 3
-    assert res["progress_updates"][-1] == "structured plan generated (architectural_task)"
-
-
-def test_plan_task_parameterizes_steps_for_ambiguous_tasks():
-    state = OrchestratorState.model_validate(
-        {
-            "task": {"task_text": "Investigate flaky behavior in worker runs"},
-            "task_kind": "ambiguous",
-        }
-    )
-
-    res = plan_task(state)
-
-    assert res["task_plan"]["complexity_reason"] == "ambiguous_task"
-    assert res["task_plan"]["steps"][0]["title"] == "Investigate Root Cause and Scope"
-
-
-def test_plan_task_parameterizes_multi_file_execution_step():
-    state = OrchestratorState.model_validate(
-        {
-            "task": {"task_text": "Implement change across files in orchestrator"},
-            "task_kind": "implementation",
-        }
-    )
-
-    res = plan_task(state)
-
-    assert res["task_plan"]["complexity_reason"] == "multi_file_task"
-    assert res["task_plan"]["steps"][1]["title"] == "Sequence Multi-file Changes Safely"
-
-
-def test_plan_task_detects_multifile_compound_marker():
-    state = OrchestratorState.model_validate(
-        {
-            "task": {"task_text": "Apply multifile change across orchestrator modules"},
-            "task_kind": "implementation",
-        }
-    )
-
-    res = plan_task(state)
-
-    assert res["task_plan"]["complexity_reason"] == "multi_file_task"
-
-
 @pytest.mark.asyncio
 async def test_generate_task_spec_creates_policy_checked_contract_before_routing() -> None:
     state = OrchestratorState.model_validate(
@@ -607,20 +536,6 @@ async def test_generate_task_spec_and_route_node_fails_when_unified_method_missi
     assert "brain_unified_method_missing" in res["errors"]
     assert res["timeline_events"][0].event_type == "task_spec_and_route_generated"
     assert res["timeline_events"][0].payload["error_reason_code"] == "brain_unified_method_missing"
-
-
-def test_plan_task_complexity_marker_uses_word_boundaries():
-    state = OrchestratorState.model_validate(
-        {
-            "task": {"task_text": "Rename the multi-file-uploader module"},
-            "task_kind": "implementation",
-        }
-    )
-
-    res = plan_task(state)
-
-    assert res["task_plan"] is None
-    assert res["progress_updates"][-1] == "planning skipped: task is straightforward"
 
 
 def test_resolve_orchestrator_timeout_seconds_prefers_explicit_override() -> None:
