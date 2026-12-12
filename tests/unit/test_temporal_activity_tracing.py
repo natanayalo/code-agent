@@ -147,7 +147,6 @@ async def test_classify_and_plan_does_not_skip_resolved_interaction(monkeypatch)
 
     monkeypatch.setattr(activities_module, "ingest_task", node("ingest"))
     monkeypatch.setattr(activities_module, "classify_task", node("classify"))
-    monkeypatch.setattr(activities_module, "plan_task", node("plan"))
     monkeypatch.setattr(activities_module, "load_repo_profile_node", node("repo_profile"))
     monkeypatch.setattr(activities_module, "check_approval", node("approval"))
     activity.generate_task_spec_and_route_node = node("task_spec_and_route")
@@ -162,7 +161,6 @@ async def test_classify_and_plan_does_not_skip_resolved_interaction(monkeypatch)
     assert pipeline_calls == [
         "ingest",
         "classify",
-        "plan",
         "repo_profile",
         "task_spec_and_route",
         "approval",
