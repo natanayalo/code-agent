@@ -7,6 +7,8 @@ completed-task ledger; keep completed work here instead.
 
 ### Added
 
+- Feat(dashboard): add top-level Decision Summary and collapsible Debug drawer ([#514](https://github.com/natanayalo/code-agent/pull/514))
+
 - Feat(deployment): add an isolated Codex-only worker override ([#501](https://github.com/natanayalo/code-agent/pull/501))
 
 - Feat: add attributed task submission and cancellation commands (M32-3) ([#496](https://github.com/natanayalo/code-agent/pull/496))
