@@ -9,6 +9,16 @@ from workers.base import WorkerRequest
 from workers.prompt import build_system_prompt
 
 
+def test_draft_pr_prompt_leaves_publication_to_code_agent(tmp_path) -> None:
+    request = WorkerRequest(task_text="Edit docs and open a Draft PR")
+    assert "Draft PR Handoff" not in build_system_prompt(request, tmp_path)
+
+    request.task_spec = {"delivery_mode": "draft_pr"}
+    prompt = build_system_prompt(request, tmp_path)
+    assert "leave the tested patch in the workspace" in prompt
+    assert "Leave branch creation, commits, pushes, and publication to the delivery stage" in prompt
+
+
 def test_build_system_prompt_respects_delivery_mode_summary(tmp_path) -> None:
     """System prompt should use analysis-focused role for summary delivery mode."""
     (tmp_path / "README.md").write_text("# Demo\n", encoding="utf-8")

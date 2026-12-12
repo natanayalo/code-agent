@@ -10,9 +10,11 @@ from temporalio.exceptions import ApplicationError
 from db.base import Base
 from db.enums import TaskStatus, TimelineEventType
 from orchestrator.execution import TaskExecutionService, TaskSubmission
+from orchestrator.review import review_result
 from orchestrator.state import OrchestratorState
 from orchestrator.temporal.activities import TaskExecutionActivities
 from orchestrator.temporal.workflows import ACCEPTANCE_PATCH_ID, TaskExecutionWorkflow
+from orchestrator.verification import run_independent_verifier
 from repositories import (
     TaskTimelineRepository,
     TemporalTaskStateRepository,
@@ -20,7 +22,8 @@ from repositories import (
     create_session_factory,
     session_scope,
 )
-from workers import Worker
+from workers import Worker, WorkerResult
+from workers.review import ReviewResult
 
 
 class UnusedWorker(Worker):
@@ -101,6 +104,29 @@ async def test_missing_delivery_cannot_complete_and_retry_is_idempotent(
 @pytest.mark.asyncio
 async def test_broker_confirmed_delivery_completes_once(harness):
     service, activities, state = harness
+    reviewer = AsyncMock()
+    reviewer.run.side_effect = [
+        WorkerResult(status="success", summary='{"status":"passed","summary":"Patch verified"}'),
+        WorkerResult(
+            status="success",
+            summary=(
+                '{"reviewer_kind":"independent_reviewer","summary":"Patch reviewed",'
+                '"confidence":1,"outcome":"no_findings","findings":[]}'
+            ),
+        ),
+    ]
+    workers = {"codex": reviewer}
+    verdict = await run_independent_verifier(state, worker_factory=workers)
+    assert verdict == ("passed", "Patch verified", None)
+    review_update = await review_result(state, worker_factory=workers)
+    assert review_update["review"]["outcome"] == "no_findings"
+    assert len(reviewer.run.await_args_list) == 2
+    for call in reviewer.run.await_args_list:
+        prompt = call.kwargs["system_prompt"]
+        assert "Draft PR after verification and review pass" in prompt
+        assert "expected at this stage and outside the verdict" in prompt
+
+    state.review = ReviewResult.model_validate(review_update["review"])
     persist(harness, state)
     result = state.result.model_copy(
         update={

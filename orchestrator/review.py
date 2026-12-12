@@ -501,6 +501,7 @@ def _build_review_prompt_for_state(state: OrchestratorState) -> str:
         review_context_packet=review_context,
         reviewer_kind="independent_reviewer",
         task_text=state.normalized_task_text or state.task.task_text,
+        delivery_mode=state.task_spec.delivery_mode if state.task_spec else None,
     )
 
 

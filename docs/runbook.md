@@ -560,7 +560,9 @@ procedure are recorded in the
 Automatic Poetry setup creates the project's `.venv` and uses a temporary
 Poetry configuration directory. For changes limited to Markdown under `docs/`,
 independent review starts with the patch, changed paths, and recorded checks.
-Draft PR delivery still requires a passing independent review.
+For Draft PR tasks, workers leave a tested patch for the delivery stage.
+The delivery stage commits and pushes the patch and opens the Draft PR after
+verification and independent review pass.
 
 Use replay endpoint instead of manually cloning task rows:
 

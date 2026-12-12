@@ -26,6 +26,7 @@ from tools import ToolPermissionLevel
 from tools.numeric import coerce_positive_int_like
 from workers import Worker, WorkerRequest, WorkerResult
 from workers.constants import DEFAULT_VERIFIER_TIMEOUT_SECONDS
+from workers.prompt import build_draft_pr_handoff_section
 from workers.review_context import pack_inspection_context
 
 logger = logging.getLogger(__name__)
@@ -568,8 +569,10 @@ async def _execute_verifier_worker(
         ):
             set_span_input_output(input_data=request.task_text)
             prompt = _independent_verifier_prompt(state)
+            delivery_mode = state.task_spec.delivery_mode if state.task_spec else None
+            handoff = build_draft_pr_handoff_section(delivery_mode)
             verifier_result = await asyncio.wait_for(
-                worker.run(request, system_prompt=prompt),
+                worker.run(request, system_prompt=f"{prompt}\n\n{handoff}".rstrip()),
                 timeout=timeout_seconds + _INDEPENDENT_VERIFIER_TIMEOUT_GRACE_SECONDS,
             )
 
