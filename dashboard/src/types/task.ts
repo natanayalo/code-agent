@@ -64,6 +64,7 @@ export interface TaskSummarySnapshot {
   latest_run_worker?: string | null;
   latest_run_requested_permission?: string | null;
   pending_interaction_count?: number;
+  last_error?: string | null;
   approval_status?: ApprovalStatus | null;
   approval_type?: string | null;
   approval_reason?: string | null;

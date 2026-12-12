@@ -186,7 +186,13 @@ describe('IdeaInboxPage', () => {
     expect(screen.getByText(/Focus:/)).toBeInTheDocument();
     expect(screen.getByText('project bootstrap')).toBeInTheDocument();
 
-    fireEvent.click(screen.getByText('Scout evidence'));
+    expect(screen.queryByText('AGENTS.md:1')).not.toBeInTheDocument();
+    expect(screen.queryByText('Add the skeleton setup task as a small implementation PR.')).not.toBeInTheDocument();
+
+    const detailsBtn = screen.getByRole('button', { name: /Details/i });
+    expect(detailsBtn).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.click(detailsBtn);
+    expect(detailsBtn).toHaveAttribute('aria-expanded', 'true');
 
     expect(screen.getByText('AGENTS.md:1')).toBeInTheDocument();
     expect(screen.getByText('workers/prompt.py:242')).toBeInTheDocument();
@@ -265,7 +271,9 @@ describe('IdeaInboxPage', () => {
         .some((element) => element.classList.contains('proposal-validation-path')),
     ).toBe(true);
 
-    fireEvent.click(screen.getByText('Scout evidence'));
+    const detailsBtn = screen.getByRole('button', { name: /Details/i });
+    expect(detailsBtn).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.click(detailsBtn);
 
     const rawOutputBlock = screen.getByText((content, element) => {
       return (
@@ -389,6 +397,13 @@ describe('IdeaInboxPage', () => {
     });
 
     expect(
+      screen.queryByText((content) => content.includes('fileA.ts') && content.includes('fileB.ts')),
+    ).not.toBeInTheDocument();
+
+    const detailButtons = screen.getAllByRole('button', { name: /Details/i });
+    detailButtons.forEach((btn) => fireEvent.click(btn));
+
+    expect(
       screen.getByText((content) => content.includes('fileA.ts') && content.includes('fileB.ts')),
     ).toBeInTheDocument();
     expect(screen.getByText((content) => content.includes('--- a/fileA.ts'))).toBeInTheDocument();
@@ -443,7 +458,7 @@ describe('IdeaInboxPage', () => {
       expect(screen.getByText('Idea with null metadata')).toBeInTheDocument();
     });
 
-    expect(screen.queryByText('Scout evidence')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Details/i })).not.toBeInTheDocument();
     expect(screen.queryByText('null')).not.toBeInTheDocument();
   });
 
@@ -506,11 +521,18 @@ describe('IdeaInboxPage', () => {
       within(screen.getByText('Layer').closest('.proposal-score-item') as HTMLElement)
         .getByText('Sandbox'),
     ).toHaveClass('score-neutral');
-    expect(screen.getAllByText('Sandbox')).toHaveLength(2);
+    expect(screen.getAllByText('Sandbox')).toHaveLength(1);
     expect(screen.getByText(/Run sandbox integration smoke\./)).toBeInTheDocument();
     expect(
       screen.getByText('Repeated blocked runs are high-value cleanup candidates.'),
     ).toBeInTheDocument();
+    expect(screen.queryByText('Sandbox command timed out twice.')).not.toBeInTheDocument();
+
+    const detailsBtn = screen.getByRole('button', { name: /Details/i });
+    expect(detailsBtn).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.click(detailsBtn);
+    expect(detailsBtn).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getAllByText('Sandbox')).toHaveLength(2);
     expect(screen.getByText('Sandbox command timed out twice.')).toBeInTheDocument();
   });
 
@@ -561,6 +583,9 @@ describe('IdeaInboxPage', () => {
     await waitFor(() => {
       expect(screen.getByText('Reflection with empty context')).toBeInTheDocument();
     });
+
+    expect(screen.queryByText('Tooling')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Details/i }));
 
     expect(screen.getByText('Tooling')).toBeInTheDocument();
     expect(screen.queryByText('Context')).not.toBeInTheDocument();
@@ -676,5 +701,65 @@ describe('IdeaInboxPage', () => {
       );
       expect(api.rejectProposal).toHaveBeenCalledWith('p-reflection');
     });
+  });
+
+  it('displays concise target repo badge when repo metadata is present', async () => {
+    vi.mocked(api.listProposals).mockResolvedValue([
+      createProposal({
+        proposal_id: 'p-repo',
+        title: 'Add metrics endpoint',
+        summary: 'Expose Prometheus counters for queue depth.',
+        metadata_payload: {
+          repo_url: 'https://github.com/octocat/code-agent.git',
+          scout_proposal: {
+            title: 'Add metrics endpoint',
+            description: 'Expose Prometheus counters for queue depth.',
+            value: 'high',
+            effort: 'small',
+            risk: 'low',
+          },
+        },
+      }),
+      createProposal({
+        proposal_id: 'p-repo-key',
+        title: 'Tighten lint rules',
+        summary: 'Enforce strict TS flags.',
+        metadata_payload: {
+          repo_key: 'org/frontend-app',
+        },
+      }),
+    ]);
+
+    renderWithProviders(<IdeaInboxPage />);
+
+    expect(await screen.findByText('code-agent')).toBeInTheDocument();
+    expect(screen.getByText('frontend-app')).toBeInTheDocument();
+  });
+
+  it('renders reflection proposal content inside Details toggle when expanded', async () => {
+    vi.mocked(api.listProposals).mockResolvedValue([
+      createProposal({
+        proposal_id: 'p-ref-content',
+        proposal_type: ProposalType.REFLECTION,
+        title: 'Refactor worker retry',
+        summary: 'Simplify retry loop.',
+        content: 'Detailed markdown body for reflection improvement.',
+        metadata_payload: {
+          repo_url: 'https://github.com/',
+        },
+      }),
+    ]);
+
+    renderWithProviders(<IdeaInboxPage />);
+
+    expect(await screen.findByText('Refactor worker retry')).toBeInTheDocument();
+    expect(
+      screen.queryByText('Detailed markdown body for reflection improvement.')
+    ).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /Details/i }));
+    expect(
+      screen.getByText('Detailed markdown body for reflection improvement.')
+    ).toBeInTheDocument();
   });
 });

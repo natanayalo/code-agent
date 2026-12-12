@@ -1,17 +1,33 @@
 import React from 'react';
-import { X, ExternalLink, RotateCcw } from 'lucide-react';
+import {
+  X,
+  ExternalLink,
+  RotateCcw,
+  SlidersHorizontal,
+  Clock,
+  GitPullRequest,
+  FileCode,
+  CheckCircle2,
+  AlertTriangle,
+  XCircle,
+  ChevronDown,
+  ChevronUp,
+} from 'lucide-react';
 import {
   MemoryAdmissionDecisionSnapshot,
   MemoryObservationSnapshot,
 } from '../types/memory';
 import {
+  DeliveryMetadataSnapshot,
   TaskSnapshot,
   TaskStatus,
   VerifierOutcomeItem,
   VerifierOutcomeSnapshot,
+  WorkerRunSnapshot,
 } from '../types/task';
 import { TaskApprovalSection } from './TaskApprovalSection';
 import { ContextEnvelopeSection } from './ContextEnvelopeSection';
+import { ReplayWithOverridesModal } from './ReplayWithOverridesModal';
 import { formatLabel, isValidHttpUrl } from '../utils/formatters';
 import { api } from '../services/api';
 
@@ -58,6 +74,268 @@ function formatDuration(seconds: number | undefined): string | null {
     return `${seconds.toFixed(2)}s`;
   }
   return `${seconds.toFixed(1)}s`;
+}
+
+type BadgeTone = 'success' | 'error' | 'warning' | 'neutral';
+
+interface CheckBadgeSummary {
+  tone: BadgeTone;
+  label: string;
+  summary: string | null;
+}
+
+function getStatusToneClass(status: string | null | undefined): string {
+  switch (status) {
+    case TaskStatus.IN_PROGRESS:
+      return 'status-running';
+    case TaskStatus.COMPLETED:
+      return 'status-success';
+    case TaskStatus.FAILED:
+    case TaskStatus.CANCELLED:
+      return 'status-error';
+    default:
+      return 'status-pending';
+  }
+}
+
+function formatElapsedTime(seconds: number): string {
+  if (seconds < 1) {
+    return `${seconds.toFixed(2)}s`;
+  }
+  if (seconds < 60) {
+    return `${seconds.toFixed(1)}s`;
+  }
+  if (seconds < 3600) {
+    const mins = Math.floor(seconds / 60);
+    const secs = Math.round(seconds % 60);
+    return secs > 0 ? `${mins}m ${secs}s` : `${mins}m`;
+  }
+  const hours = Math.floor(seconds / 3600);
+  const mins = Math.floor((seconds % 3600) / 60);
+  return mins > 0 ? `${hours}h ${mins}m` : `${hours}h`;
+}
+
+function resolveTaskElapsedTime(task: TaskSnapshot, run: WorkerRunSnapshot | null): string {
+  if (run?.started_at && run?.finished_at) {
+    const startMs = new Date(run.started_at).getTime();
+    const endMs = new Date(run.finished_at).getTime();
+    if (!Number.isNaN(startMs) && !Number.isNaN(endMs)) {
+      return formatElapsedTime(Math.max(0, (endMs - startMs) / 1000));
+    }
+  }
+  if (run?.started_at && !run?.finished_at) {
+    return 'In progress';
+  }
+  if (isTerminalTaskStatus(task.status) && task.created_at && task.updated_at) {
+    const startMs = new Date(task.created_at).getTime();
+    const endMs = new Date(task.updated_at).getTime();
+    if (!Number.isNaN(startMs) && !Number.isNaN(endMs)) {
+      return formatElapsedTime(Math.max(0, (endMs - startMs) / 1000));
+    }
+  }
+  if (task.status === TaskStatus.IN_PROGRESS) {
+    return 'In progress';
+  }
+  return 'Pending';
+}
+
+function boundPlainEnglishText(
+  rawText: string,
+  maxSentences = 3,
+  maxChars = 260
+): { text: string; truncated: boolean } {
+  const normalized = rawText.trim().replace(/\s+/g, ' ');
+  if (!normalized) {
+    return { text: '', truncated: false };
+  }
+  const sentences = normalized.split(/(?<=[.!?])\s+/);
+  let candidate = sentences.slice(0, maxSentences).join(' ');
+  let truncated = sentences.length > maxSentences;
+
+  if (candidate.length > maxChars) {
+    const sliced = candidate.slice(0, maxChars - 1);
+    const lastSpace = sliced.lastIndexOf(' ');
+    candidate = `${(lastSpace > 40 ? sliced.slice(0, lastSpace) : sliced).trimEnd()}…`;
+    truncated = true;
+  }
+
+  return { text: candidate, truncated };
+}
+
+function resolveOutcomeSummary(
+  task: TaskSnapshot,
+  run: WorkerRunSnapshot | null
+): { text: string; truncated: boolean; fullText: string | null } {
+  const isFailureOrCancelled =
+    task.status === TaskStatus.FAILED || task.status === TaskStatus.CANCELLED;
+  const lastError = typeof task.last_error === 'string' ? task.last_error.trim() : '';
+  const runSummary = typeof run?.summary === 'string' ? run.summary.trim() : '';
+  const approvalReason =
+    typeof task.approval_reason === 'string' ? task.approval_reason.trim() : '';
+  const pendingInteractionSummary =
+    typeof task.pending_interactions?.[0]?.summary === 'string'
+      ? task.pending_interactions[0].summary.trim()
+      : '';
+  const specGoal = typeof task.task_spec?.goal === 'string' ? task.task_spec.goal.trim() : '';
+
+  let raw = '';
+  if (isFailureOrCancelled && lastError) {
+    raw = lastError;
+  } else if (task.approval_status === 'pending' && approvalReason) {
+    raw = approvalReason;
+  } else if (runSummary) {
+    raw = runSummary;
+  } else if (lastError) {
+    raw = lastError;
+  } else if (pendingInteractionSummary) {
+    raw = pendingInteractionSummary;
+  } else if (specGoal) {
+    raw = specGoal;
+  } else if (task.status === TaskStatus.IN_PROGRESS) {
+    raw = 'Execution is currently in progress.';
+  } else if (task.status === TaskStatus.PENDING) {
+    raw = 'Task is queued and waiting to start.';
+  } else if (task.status === TaskStatus.COMPLETED) {
+    raw = 'Task completed without a detailed summary.';
+  } else if (task.status === TaskStatus.CANCELLED) {
+    raw = 'Task was cancelled.';
+  } else {
+    raw = 'Task failed without an error summary.';
+  }
+
+  const bounded = boundPlainEnglishText(raw);
+  const hasAlternateFullText =
+    bounded.truncated || (Boolean(lastError) && Boolean(runSummary) && lastError !== runSummary);
+  const fullText = hasAlternateFullText
+    ? [lastError && `Error: ${lastError}`, runSummary && `Run summary: ${runSummary}`]
+        .filter(Boolean)
+        .join('\n\n') || raw
+    : null;
+
+  return {
+    text: bounded.text,
+    truncated: bounded.truncated,
+    fullText,
+  };
+}
+
+function resolveDeliveryMetadata(
+  task: TaskSnapshot,
+  run: WorkerRunSnapshot | null
+): DeliveryMetadataSnapshot | null {
+  const taskMeta = task.delivery_metadata;
+  const runMeta = run?.delivery_metadata;
+  if (!taskMeta && !runMeta) {
+    return null;
+  }
+  return {
+    ...taskMeta,
+    ...runMeta,
+    source_issue_number:
+      runMeta?.source_issue_number ?? taskMeta?.source_issue_number ?? null,
+    source_issue_url: runMeta?.source_issue_url ?? taskMeta?.source_issue_url ?? null,
+    base_branch: runMeta?.base_branch ?? taskMeta?.base_branch ?? null,
+    branch_name: runMeta?.branch_name ?? taskMeta?.branch_name ?? null,
+  };
+}
+
+function normalizeCheckTone(status: string | null | undefined): BadgeTone {
+  const normalized = (status || '').toLowerCase();
+  if (normalized === 'passed' || normalized === 'success' || normalized === 'ok') {
+    return 'success';
+  }
+  if (normalized === 'failed' || normalized === 'failure' || normalized === 'error') {
+    return 'error';
+  }
+  if (normalized === 'warning' || normalized === 'warn') {
+    return 'warning';
+  }
+  return 'neutral';
+}
+
+function extractTestsBadge(verifierOutcome: VerifierOutcomeSnapshot): CheckBadgeSummary {
+  const testItem = verifierOutcome.items.find((item) => {
+    const token = normalizeToken(item.label);
+    return token === 'testresults' || token === 'deterministiccommands' || token.includes('test');
+  });
+  if (testItem) {
+    const rawSummary = testItem.message || verifierOutcome.summary || null;
+    return {
+      tone: normalizeCheckTone(testItem.status),
+      label: formatLabel(testItem.status),
+      summary: rawSummary ? boundPlainEnglishText(rawSummary, 2, 160).text : null,
+    };
+  }
+  if (verifierOutcome.status) {
+    return {
+      tone: normalizeCheckTone(verifierOutcome.status),
+      label: formatLabel(verifierOutcome.status),
+      summary: verifierOutcome.summary
+        ? boundPlainEnglishText(verifierOutcome.summary, 2, 160).text
+        : null,
+    };
+  }
+  return { tone: 'neutral', label: 'Not Run', summary: null };
+}
+
+function extractIndependentReviewBadge(
+  artifacts: Array<{
+    type: string;
+    metadata?: Record<string, unknown> | null;
+  }>,
+  verifierOutcome: VerifierOutcomeSnapshot
+): CheckBadgeSummary {
+  for (const artifact of artifacts) {
+    if (artifact.type !== 'independent_review_result') continue;
+    const meta = asRecord(artifact.metadata);
+    const payload = asRecord(meta?.independent_review_result) || meta;
+    if (!payload) continue;
+    const outcome = typeof payload.outcome === 'string' ? payload.outcome : '';
+    const summary = typeof payload.summary === 'string' ? payload.summary : null;
+    const findings = Array.isArray(payload.findings) ? payload.findings : [];
+    if (outcome === 'no_findings') {
+      return {
+        tone: 'success',
+        label: 'Passed',
+        summary: summary ? boundPlainEnglishText(summary, 2, 160).text : 'No findings.',
+      };
+    }
+    if (outcome === 'findings' || findings.length > 0) {
+      const hasSevere = findings.some((entry) => {
+        const rec = asRecord(entry);
+        const sev = typeof rec?.severity === 'string' ? rec.severity.toLowerCase() : '';
+        return sev === 'critical' || sev === 'high';
+      });
+      const count = findings.length;
+      return {
+        tone: hasSevere ? 'error' : 'warning',
+        label: count > 0 ? `${count} ${count === 1 ? 'Finding' : 'Findings'}` : 'Findings',
+        summary: summary ? boundPlainEnglishText(summary, 2, 160).text : null,
+      };
+    }
+  }
+
+  const verifierReview = verifierOutcome.items.find(
+    (item) => normalizeToken(item.label) === 'independentverifier'
+  );
+  if (verifierReview) {
+    return {
+      tone: normalizeCheckTone(verifierReview.status),
+      label: formatLabel(verifierReview.status),
+      summary: verifierReview.message
+        ? boundPlainEnglishText(verifierReview.message, 2, 160).text
+        : null,
+    };
+  }
+
+  return { tone: 'neutral', label: 'Not Run', summary: null };
+}
+
+function renderCheckToneIcon(tone: BadgeTone) {
+  if (tone === 'success') return <CheckCircle2 size={13} />;
+  if (tone === 'error') return <XCircle size={13} />;
+  if (tone === 'warning') return <AlertTriangle size={13} />;
+  return null;
 }
 
 function renderStringList(title: string, items: string[] | undefined) {
@@ -482,6 +760,8 @@ export function TaskDetailPanel({ task, loading, error, onClose, onRefresh }: Ta
   const [memoryTraceError, setMemoryTraceError] = React.useState<string | null>(null);
   const [isReplaying, setIsReplaying] = React.useState(false);
   const [replayError, setReplayError] = React.useState<string | null>(null);
+  const [isReplayOverridesOpen, setIsReplayOverridesOpen] = React.useState(false);
+  const [isInternalsOpen, setIsInternalsOpen] = React.useState(false);
 
   const handleReplay = async () => {
     if (!task?.task_id || isReplaying) return;
@@ -498,11 +778,15 @@ export function TaskDetailPanel({ task, loading, error, onClose, onRefresh }: Ta
   };
 
   React.useEffect(() => {
+    setIsCancelling(false);
     setCancelError(null);
     setInteractionError(null);
     setResolvingInteractionId(null);
     setInteractionResponses({});
+    setIsReplaying(false);
     setReplayError(null);
+    setIsReplayOverridesOpen(false);
+    setIsInternalsOpen(false);
   }, [task?.task_id]);
   const run = task?.latest_run ?? null;
   const runCommands = React.useMemo(() => run?.commands_run ?? [], [run]);
@@ -544,13 +828,30 @@ export function TaskDetailPanel({ task, loading, error, onClose, onRefresh }: Ta
   const hasPendingInteractions = Boolean(task?.pending_interactions?.length);
   const isTaskTerminal = isTerminalTaskStatus(task?.status);
   const isSubmittingAction = isCancelling || resolvingInteractionId !== null;
-
-  React.useEffect(() => {
-    setIsCancelling(false);
-    setCancelError(null);
-    setInteractionError(null);
-    setResolvingInteractionId(null);
-  }, [task?.task_id]);
+  const deliveryMeta = React.useMemo(
+    () => (task ? resolveDeliveryMetadata(task, run) : null),
+    [task, run]
+  );
+  const elapsedTime = React.useMemo(
+    () => (task ? resolveTaskElapsedTime(task, run) : 'Pending'),
+    [task, run]
+  );
+  const outcomeSummary = React.useMemo(
+    () => (task ? resolveOutcomeSummary(task, run) : { text: '', truncated: false, fullText: null }),
+    [task, run]
+  );
+  const testsBadge = React.useMemo(
+    () => extractTestsBadge(verifierOutcome),
+    [verifierOutcome]
+  );
+  const reviewBadge = React.useMemo(
+    () => extractIndependentReviewBadge(artifacts, verifierOutcome),
+    [artifacts, verifierOutcome]
+  );
+  const changedFilesCount =
+    changedFiles.length > 0 ? changedFiles.length : run?.files_changed_count ?? 0;
+  const memoryTraceCount = memoryObservations.length + memoryAdmissionDecisions.length;
+  const internalsCountsSummary = `${sortedTimeline.length} events · ${runCommands.length} cmds · ${artifacts.length} artifacts · ${memoryTraceCount} memory`;
 
   React.useEffect(() => {
     let cancelled = false;
@@ -665,25 +966,177 @@ export function TaskDetailPanel({ task, loading, error, onClose, onRefresh }: Ta
 
       {task && (
         <div className="task-detail-content">
-          <h4>{task.task_text}</h4>
-          <p className="task-detail-meta">
-            Status: <strong>{formatLabel(task.status)}</strong>
-          </p>
-          {!isTaskTerminal ? (
-            <div className="task-detail-actions">
-              <button
-                type="button"
-                className="btn btn-reject"
-                onClick={handleCancelTask}
-                disabled={isSubmittingAction || loading}
-              >
-                {isCancelling ? 'Cancelling...' : 'Cancel Task'}
-              </button>
+          <section className="task-decision-summary" aria-label="Decision Summary">
+            <div className="decision-summary-header">
+              <div className="decision-summary-badges">
+                <span className={`status-badge ${getStatusToneClass(task.status)}`}>
+                  {formatLabel(task.status || 'unknown')}
+                </span>
+                <span className="decision-elapsed-badge" title="Elapsed time">
+                  <Clock size={12} />
+                  <span>{elapsedTime}</span>
+                </span>
+                {deliveryMeta?.ci_status ? (
+                  <span className={`ci-badge ci-${deliveryMeta.ci_status}`}>
+                    CI: {formatLabel(deliveryMeta.ci_status)}
+                  </span>
+                ) : null}
+              </div>
             </div>
-          ) : null}
-          {cancelError ? <p className="task-detail-error">{cancelError}</p> : null}
 
-          <TaskApprovalSection task={task} onRefresh={onRefresh} className="task-detail-approval" />
+            <h4 className="decision-summary-title">{task.task_text}</h4>
+
+            <p className="decision-outcome-summary">{outcomeSummary.text}</p>
+
+            {(deliveryMeta?.pr_number != null ||
+              (deliveryMeta?.pr_url && isValidHttpUrl(deliveryMeta.pr_url)) ||
+              changedFilesCount > 0) && (
+              <div className="decision-delivery-row">
+                {deliveryMeta?.pr_number != null ? (
+                  deliveryMeta.pr_url && isValidHttpUrl(deliveryMeta.pr_url) ? (
+                    <a
+                      href={deliveryMeta.pr_url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className={`decision-pr-link pr-badge ${
+                        deliveryMeta.pr_draft
+                          ? 'pr-draft'
+                          : deliveryMeta.pr_state === 'merged'
+                            ? 'pr-merged'
+                            : 'pr-open'
+                      }`}
+                    >
+                      <GitPullRequest size={13} />
+                      <span>
+                        {deliveryMeta.pr_draft ? 'Draft PR' : 'PR'} #{deliveryMeta.pr_number} ·{' '}
+                        {deliveryMeta.pr_draft ? 'Draft' : 'Ready'}
+                      </span>
+                      <ExternalLink size={11} />
+                    </a>
+                  ) : (
+                    <span
+                      className={`pr-badge ${
+                        deliveryMeta.pr_draft
+                          ? 'pr-draft'
+                          : deliveryMeta.pr_state === 'merged'
+                            ? 'pr-merged'
+                            : 'pr-open'
+                      }`}
+                    >
+                      <GitPullRequest size={13} />
+                      <span>
+                        {deliveryMeta.pr_draft ? 'Draft PR' : 'PR'} #{deliveryMeta.pr_number} ·{' '}
+                        {deliveryMeta.pr_draft ? 'Draft' : 'Ready'}
+                      </span>
+                    </span>
+                  )
+                ) : deliveryMeta?.pr_url && isValidHttpUrl(deliveryMeta.pr_url) ? (
+                  <a
+                    href={deliveryMeta.pr_url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="decision-pr-link pr-badge pr-open"
+                  >
+                    <GitPullRequest size={13} />
+                    <span>Open Pull Request</span>
+                    <ExternalLink size={11} />
+                  </a>
+                ) : null}
+
+                <div className="decision-files-summary">
+                  <span className="decision-files-count">
+                    <FileCode size={13} />
+                    {changedFilesCount} {changedFilesCount === 1 ? 'file' : 'files'} changed
+                  </span>
+                  {changedFiles.length > 0 ? (
+                    <ul className="decision-files-list" aria-label="Changed files summary">
+                      {changedFiles.slice(0, 3).map((file) => (
+                        <li key={file}>
+                          <code>{file}</code>
+                        </li>
+                      ))}
+                      {changedFiles.length > 3 ? (
+                        <li className="task-detail-muted">+{changedFiles.length - 3} more</li>
+                      ) : null}
+                    </ul>
+                  ) : null}
+                </div>
+              </div>
+            )}
+
+            <div className="decision-checks-grid">
+              <div className="decision-check-card">
+                <div className="decision-check-header">
+                  <span className="decision-check-title">Verification (Tests)</span>
+                  <span className={`decision-check-badge decision-badge-${testsBadge.tone}`}>
+                    {renderCheckToneIcon(testsBadge.tone)}
+                    {testsBadge.label}
+                  </span>
+                </div>
+                {testsBadge.summary ? (
+                  <p className="decision-check-summary">{testsBadge.summary}</p>
+                ) : null}
+              </div>
+
+              <div className="decision-check-card">
+                <div className="decision-check-header">
+                  <span className="decision-check-title">Independent Review</span>
+                  <span className={`decision-check-badge decision-badge-${reviewBadge.tone}`}>
+                    {renderCheckToneIcon(reviewBadge.tone)}
+                    {reviewBadge.label}
+                  </span>
+                </div>
+                {reviewBadge.summary ? (
+                  <p className="decision-check-summary">{reviewBadge.summary}</p>
+                ) : null}
+              </div>
+            </div>
+
+            <TaskApprovalSection task={task} onRefresh={onRefresh} className="task-detail-approval" />
+
+            <div className="task-detail-actions decision-actions">
+              {!isTaskTerminal ? (
+                <button
+                  type="button"
+                  className="btn btn-reject"
+                  onClick={handleCancelTask}
+                  disabled={isSubmittingAction || loading}
+                >
+                  {isCancelling ? 'Cancelling...' : 'Cancel Task'}
+                </button>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    className="btn btn-approve"
+                    onClick={handleReplay}
+                    disabled={isReplaying || loading}
+                  >
+                    <RotateCcw size={14} className={isReplaying ? 'spin' : ''} />
+                    <span>{isReplaying ? 'Replaying...' : 'Replay Task'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-secondary-action"
+                    onClick={() => setIsReplayOverridesOpen(true)}
+                    disabled={isReplaying || loading}
+                  >
+                    <SlidersHorizontal size={14} />
+                    <span>Replay with Overrides</span>
+                  </button>
+                </>
+              )}
+            </div>
+            {cancelError ? <p className="task-detail-error">{cancelError}</p> : null}
+            {replayError ? <p className="task-detail-error">{replayError}</p> : null}
+          </section>
+
+          <ReplayWithOverridesModal
+            taskId={task.task_id}
+            isOpen={isReplayOverridesOpen}
+            onClose={() => setIsReplayOverridesOpen(false)}
+            onReplaySuccess={onRefresh}
+          />
 
           {task.task_spec ? (
             <section className="task-detail-section">
@@ -734,9 +1187,12 @@ export function TaskDetailPanel({ task, loading, error, onClose, onRefresh }: Ta
                     {node.changed_files && node.changed_files.length > 0
                       ? renderStringList('Node Changed Files', node.changed_files)
                       : null}
-                    {node.output_artifacts && node.output_artifacts.length > 0
-                      ? renderJsonBlock(node.output_artifacts)
-                      : null}
+                    {node.output_artifacts && node.output_artifacts.length > 0 ? (
+                      <details>
+                        <summary>Output artifacts ({node.output_artifacts.length})</summary>
+                        {renderJsonBlock(node.output_artifacts)}
+                      </details>
+                    ) : null}
                     {node.attempts && node.attempts.length > 0 ? (
                       <details>
                         <summary>Attempt evidence ({node.attempts.length})</summary>
@@ -764,11 +1220,11 @@ export function TaskDetailPanel({ task, loading, error, onClose, onRefresh }: Ta
             )}
           </section>
 
-          <section className="task-detail-section">
-            <h4>Pending Interactions</h4>
-            {task.pending_interactions && task.pending_interactions.length > 0 ? (
+          {hasPendingInteractions ? (
+            <section className="task-detail-section">
+              <h4>Pending Interactions</h4>
               <ul className="task-interactions-list">
-                {task.pending_interactions.map((interaction) => (
+                {task.pending_interactions!.map((interaction) => (
                   <li key={interaction.interaction_id}>
                     <p>
                       <strong>{formatLabel(interaction.interaction_type)}:</strong>{' '}
@@ -825,13 +1281,11 @@ export function TaskDetailPanel({ task, loading, error, onClose, onRefresh }: Ta
                   </li>
                 ))}
               </ul>
-            ) : (
-              <p className="task-detail-muted">No pending interactions.</p>
-            )}
-            {hasPendingInteractions && interactionError ? (
-              <p className="task-detail-error">{interactionError}</p>
-            ) : null}
-          </section>
+              {interactionError ? (
+                <p className="task-detail-error">{interactionError}</p>
+              ) : null}
+            </section>
+          ) : null}
 
           <section className="task-detail-section">
             <h4>Run Observability</h4>
@@ -906,29 +1360,9 @@ export function TaskDetailPanel({ task, loading, error, onClose, onRefresh }: Ta
           <section className="task-detail-section">
             <h4>Delivery Metadata</h4>
             {(() => {
-              const taskMeta = task?.delivery_metadata;
-              const runMeta = run?.delivery_metadata;
-              const deliveryMeta =
-                taskMeta || runMeta
-                  ? {
-                      ...taskMeta,
-                      ...runMeta,
-                      source_issue_number:
-                        runMeta?.source_issue_number ?? taskMeta?.source_issue_number ?? null,
-                      source_issue_url:
-                        runMeta?.source_issue_url ?? taskMeta?.source_issue_url ?? null,
-                      base_branch: runMeta?.base_branch ?? taskMeta?.base_branch ?? null,
-                      branch_name: runMeta?.branch_name ?? taskMeta?.branch_name ?? null,
-                    }
-                  : null;
               if (!deliveryMeta) {
                 return <p className="task-detail-muted">No delivery metadata available.</p>;
               }
-
-              const isTerminal =
-                task?.status === TaskStatus.COMPLETED ||
-                task?.status === TaskStatus.FAILED ||
-                task?.status === TaskStatus.CANCELLED;
 
               const checkRuns = Array.isArray(deliveryMeta.check_runs)
                 ? deliveryMeta.check_runs
@@ -1030,19 +1464,7 @@ export function TaskDetailPanel({ task, loading, error, onClose, onRefresh }: Ta
                         <span>Review pull request or check status on GitHub.</span>
                       )}
                     </div>
-                    {isTerminal && deliveryMeta.ci_status === 'failed' && (
-                      <button
-                        type="button"
-                        onClick={handleReplay}
-                        disabled={isReplaying}
-                        className="btn-secondary-sm btn-replay"
-                      >
-                        <RotateCcw size={12} className={isReplaying ? 'spin' : ''} />
-                        Replay Task
-                      </button>
-                    )}
                   </div>
-                  {replayError && <p className="task-detail-error">{replayError}</p>}
 
                   {Array.isArray(deliveryMeta.ci_failed_jobs) &&
                     deliveryMeta.ci_failed_jobs.length > 0 &&
@@ -1105,8 +1527,32 @@ export function TaskDetailPanel({ task, loading, error, onClose, onRefresh }: Ta
             })()}
           </section>
 
-          <section className="task-detail-section">
-            <h4>Memory Trace</h4>
+          <section className="task-detail-section task-internals-section">
+            <button
+              type="button"
+              className="task-internals-toggle"
+              aria-expanded={isInternalsOpen}
+              aria-controls="task-debug-internals"
+              onClick={() => setIsInternalsOpen((prev) => !prev)}
+            >
+              <span className="task-internals-toggle-title">
+                Debug / Internals
+                <span className="task-internals-counts">{internalsCountsSummary}</span>
+              </span>
+              {isInternalsOpen ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
+            </button>
+
+            {isInternalsOpen ? (
+              <div id="task-debug-internals" className="task-internals-drawer">
+                {outcomeSummary.fullText ? (
+                  <section className="task-detail-section">
+                    <h4>Full Outcome Details</h4>
+                    <pre className="task-detail-json">{outcomeSummary.fullText}</pre>
+                  </section>
+                ) : null}
+
+                <section className="task-detail-section">
+                  <h4>Memory Trace</h4>
             {memoryTraceError ? <p className="task-detail-error">{memoryTraceError}</p> : null}
             {memoryTraceLoading ? (
               <p className="task-detail-muted">Loading memory trace...</p>
@@ -1276,28 +1722,31 @@ export function TaskDetailPanel({ task, loading, error, onClose, onRefresh }: Ta
 
           <ContextEnvelopeSection artifacts={artifacts} />
 
-          <section className="task-detail-section">
-            <h4>Artifacts</h4>
-            {artifacts.length > 0 ? (
-              <ul className="task-artifact-list">
-                {artifacts.map((artifact) => (
-                  <li key={artifact.key}>
-                    <p>
-                      <strong>{artifact.name}</strong>
-                      <span className="task-detail-muted task-inline-meta">
-                        {formatLabel(artifact.type)}
-                      </span>
-                    </p>
-                    <p>
-                      <code>{artifact.uri || 'No URI'}</code>
-                    </p>
-                    {renderJsonBlock(artifact.metadata)}
-                  </li>
-                ))}
-              </ul>
-            ) : (
-              <p className="task-detail-muted">No artifacts persisted for the latest run.</p>
-            )}
+                  <section className="task-detail-section">
+                    <h4>Artifacts</h4>
+                    {artifacts.length > 0 ? (
+                      <ul className="task-artifact-list">
+                        {artifacts.map((artifact) => (
+                          <li key={artifact.key}>
+                            <p>
+                              <strong>{artifact.name}</strong>
+                              <span className="task-detail-muted task-inline-meta">
+                                {formatLabel(artifact.type)}
+                              </span>
+                            </p>
+                            <p>
+                              <code>{artifact.uri || 'No URI'}</code>
+                            </p>
+                            {renderJsonBlock(artifact.metadata)}
+                          </li>
+                        ))}
+                      </ul>
+                    ) : (
+                      <p className="task-detail-muted">No artifacts persisted for the latest run.</p>
+                    )}
+                  </section>
+                </div>
+              ) : null}
           </section>
         </div>
       )}

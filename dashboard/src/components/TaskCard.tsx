@@ -34,6 +34,45 @@ const formatDate = (dateString: string) => {
     : date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
 };
 
+const formatRelativeOrElapsed = (task: TaskSummarySnapshot): string | null => {
+  if (!task.created_at) return null;
+  const createdMs = new Date(task.created_at).getTime();
+  if (Number.isNaN(createdMs)) return null;
+
+  const isTerminal =
+    task.status === TaskStatus.COMPLETED ||
+    task.status === TaskStatus.FAILED ||
+    task.status === TaskStatus.CANCELLED;
+
+  if (isTerminal && task.updated_at) {
+    const updatedMs = new Date(task.updated_at).getTime();
+    if (!Number.isNaN(updatedMs) && updatedMs > createdMs) {
+      const elapsedSec = Math.round((updatedMs - createdMs) / 1000);
+      if (elapsedSec < 60) return `${elapsedSec}s`;
+      if (elapsedSec < 3600) return `${Math.floor(elapsedSec / 60)}m`;
+      return `${Math.floor(elapsedSec / 3600)}h`;
+    }
+  }
+
+  const diffSec = Math.max(0, Math.floor((Date.now() - createdMs) / 1000));
+  if (diffSec < 60) return 'just now';
+  if (diffSec < 3600) return `${Math.floor(diffSec / 60)}m ago`;
+  if (diffSec < 86400) return `${Math.floor(diffSec / 3600)}h ago`;
+  return `${Math.floor(diffSec / 86400)}d ago`;
+};
+
+const isRedundantRunStatus = (
+  taskStatus: TaskStatus,
+  runStatus: string | null | undefined
+): boolean => {
+  if (!runStatus) return true;
+  if (runStatus === taskStatus) return true;
+  if (taskStatus === TaskStatus.COMPLETED && runStatus === 'success') return true;
+  if (taskStatus === TaskStatus.FAILED && runStatus === 'error') return true;
+  if (taskStatus === TaskStatus.IN_PROGRESS && runStatus === 'running') return true;
+  return false;
+};
+
 const getStatusClass = (status: TaskStatus) => {
   switch (status) {
     case TaskStatus.IN_PROGRESS: return 'status-running';
@@ -114,6 +153,8 @@ export function TaskCard({
   const isTerminal = task.status === TaskStatus.COMPLETED ||
                      task.status === TaskStatus.FAILED ||
                      task.status === TaskStatus.CANCELLED;
+  const timingHint = formatRelativeOrElapsed(task);
+  const showRunStatus = !isRedundantRunStatus(task.status, task.latest_run_status);
 
   return (
     <div
@@ -129,6 +170,9 @@ export function TaskCard({
           <div className="task-time">
             <Clock size={12} />
             <span>{formatDate(task.created_at)}</span>
+            {timingHint ? (
+              <span className="task-relative-time">· {timingHint}</span>
+            ) : null}
           </div>
         </div>
 
@@ -159,7 +203,15 @@ export function TaskCard({
             </div>
           )}
           {task.delivery_metadata?.pr_number != null && (
-            <div className="detail-item delivery-chip">
+            <div
+              className={`detail-item delivery-chip pr-badge ${
+                task.delivery_metadata.pr_draft
+                  ? 'pr-draft'
+                  : task.delivery_metadata.pr_state === 'merged'
+                    ? 'pr-merged'
+                    : 'pr-open'
+              }`}
+            >
               <GitPullRequest size={13} />
               <span>
                 {task.delivery_metadata.pr_draft ? 'Draft PR' : 'PR'} #{task.delivery_metadata.pr_number}
@@ -182,14 +234,17 @@ export function TaskCard({
             {isTerminal && (
               <>
                 <button
-                  className="btn-icon-sm btn-replay"
+                  type="button"
+                  className="btn-action-pill btn-replay"
                   onClick={handleReplay}
                   disabled={isReplaying}
                   title="Replay task (unchanged)"
                 >
-                  <RotateCcw size={14} className={isReplaying ? 'spin' : ''} />
+                  <RotateCcw size={13} className={isReplaying ? 'spin' : ''} />
+                  <span>Replay</span>
                 </button>
                 <button
+                  type="button"
                   className="btn-icon-sm btn-replay-overrides"
                   onClick={handleOpenReplayOverrides}
                   disabled={isReplaying}
@@ -199,7 +254,7 @@ export function TaskCard({
                 </button>
               </>
             )}
-            {task.latest_run_status && (
+            {showRunStatus && task.latest_run_status && (
               <div className={`run-status ${getRunStatusClass(task.latest_run_status)}`}>
                 {task.latest_run_status.replace(/_/g, ' ')}
               </div>

@@ -73,6 +73,14 @@ function buildLatestRun(overrides: Partial<NonNullable<TaskSnapshot['latest_run'
   };
 }
 
+function expandDebugInternals() {
+  const toggle = screen.getByRole('button', { name: /Debug \/ Internals/i });
+  expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  fireEvent.click(toggle);
+  expect(toggle).toHaveAttribute('aria-expanded', 'true');
+  return toggle;
+}
+
 describe('TaskDetailPanel', () => {
   beforeEach(() => {
     vi.mocked(api.listMemoryObservations).mockResolvedValue([]);
@@ -119,6 +127,9 @@ describe('TaskDetailPanel', () => {
     ]);
 
     render(<TaskDetailPanel task={baseTask} loading={false} error={null} onClose={vi.fn()} />);
+
+    expect(screen.queryByText(/Worker completed run/i)).not.toBeInTheDocument();
+    expandDebugInternals();
 
     expect(await screen.findByText(/Worker completed run/i)).toBeInTheDocument();
     expect(screen.getByText(/verification_commands/i)).toBeInTheDocument();
@@ -275,6 +286,8 @@ describe('TaskDetailPanel', () => {
 
     render(<TaskDetailPanel task={baseTask} loading={false} error={null} onClose={vi.fn()} />);
 
+    expandDebugInternals();
+
     expect(await screen.findByText(/Worker completed run/i)).toBeInTheDocument();
     expect(screen.getByText('No admission decisions captured for this task.')).toBeInTheDocument();
   });
@@ -330,7 +343,7 @@ describe('TaskDetailPanel', () => {
         <TaskDetailPanel task={malformedTask} loading={false} error={null} onClose={vi.fn()} />
       )
     ).not.toThrow();
-    expect(screen.getByText('Need operator input')).toBeInTheDocument();
+    expect(screen.getAllByText('Need operator input').length).toBeGreaterThanOrEqual(1);
   });
 
   it('exposes an accessible label for the close button', () => {
@@ -396,9 +409,14 @@ describe('TaskDetailPanel', () => {
     expect(screen.getByText('Run Observability')).toBeInTheDocument();
     expect(screen.getByText('Codex Native Executor')).toBeInTheDocument();
     expect(screen.getByText('Native Agent')).toBeInTheDocument();
-    expect(screen.getByText('note.txt')).toBeInTheDocument();
+    expect(screen.getAllByText('note.txt').length).toBeGreaterThanOrEqual(1);
     expect(screen.getByText('Verification Outcome')).toBeInTheDocument();
     expect(screen.getByText('No summary reported.')).toBeInTheDocument();
+    expect(screen.queryByText('Timeline')).not.toBeInTheDocument();
+    expect(screen.queryByText('Commands & Logs')).not.toBeInTheDocument();
+
+    expandDebugInternals();
+
     expect(screen.getByText('Timeline')).toBeInTheDocument();
     expect(screen.getByText('Selected codex for execution')).toBeInTheDocument();
     expect(screen.getByText(/worker selected/i)).toBeInTheDocument();
@@ -415,6 +433,7 @@ describe('TaskDetailPanel', () => {
     render(<TaskDetailPanel task={baseTask} loading={false} error={null} onClose={vi.fn()} />);
 
     expect(screen.getByText('No run observability metadata available yet.')).toBeInTheDocument();
+    expandDebugInternals();
     expect(screen.getByText('No timeline events recorded yet.')).toBeInTheDocument();
     expect(screen.getByText('No run metadata available yet.')).toBeInTheDocument();
     expect(screen.getByText('No trace metadata available yet.')).toBeInTheDocument();
@@ -446,6 +465,8 @@ describe('TaskDetailPanel', () => {
     });
 
     render(<TaskDetailPanel task={task} loading={false} error={null} onClose={vi.fn()} />);
+
+    expandDebugInternals();
 
     expect(screen.getByText('Retrieval Mode:')).toBeInTheDocument();
     expect(screen.getByText('Full Text')).toBeInTheDocument();
@@ -492,6 +513,8 @@ describe('TaskDetailPanel', () => {
 
     render(<TaskDetailPanel task={task} loading={false} error={null} onClose={vi.fn()} />);
 
+    expandDebugInternals();
+
     expect(screen.getByText('"not-an-object"')).toBeInTheDocument();
     expect(screen.getByText('Unknown')).toBeInTheDocument();
     expect(screen.getAllByText('n/a')).toHaveLength(2);
@@ -521,9 +544,9 @@ describe('TaskDetailPanel', () => {
     render(<TaskDetailPanel task={task} loading={false} error={null} onClose={vi.fn()} />);
 
     expect(screen.getByText('Verification Outcome')).toBeInTheDocument();
-    expect(screen.getByText('Independent verifier reported one warning.')).toBeInTheDocument();
+    expect(screen.getAllByText('Independent verifier reported one warning.').length).toBeGreaterThanOrEqual(1);
     expect(screen.getByText('Independent Verifier:')).toBeInTheDocument();
-    expect(screen.getByText(/flaky assertion\./i)).toBeInTheDocument();
+    expect(screen.getAllByText(/flaky assertion\./i).length).toBeGreaterThanOrEqual(1);
   });
 
   it('handles sparse verifier payloads without crashing', () => {
@@ -579,6 +602,8 @@ describe('TaskDetailPanel', () => {
 
     render(<TaskDetailPanel task={task} loading={false} error={null} onClose={vi.fn()} />);
 
+    expandDebugInternals();
+
     expect(screen.getByText('Trace Observability')).toBeInTheDocument();
     expect(screen.getByText('Trace IDs')).toBeInTheDocument();
     expect(screen.getByText('trace-123')).toBeInTheDocument();
@@ -620,6 +645,8 @@ describe('TaskDetailPanel', () => {
 
     render(<TaskDetailPanel task={task} loading={false} error={null} onClose={vi.fn()} />);
 
+    expandDebugInternals();
+
     expect(screen.getByText('Trace Observability')).toBeInTheDocument();
     expect(screen.getByText('Trace IDs')).toBeInTheDocument();
     expect(screen.getByText('explicit-trace-id')).toBeInTheDocument();
@@ -645,6 +672,8 @@ describe('TaskDetailPanel', () => {
     });
 
     render(<TaskDetailPanel task={task} loading={false} error={null} onClose={vi.fn()} />);
+
+    expandDebugInternals();
 
     expect(screen.getByText('Provider Deep Links')).toBeInTheDocument();
     expect(screen.queryByText('LangSmith')).not.toBeInTheDocument();
@@ -726,6 +755,7 @@ describe('TaskDetailPanel', () => {
     render(<TaskDetailPanel task={task} loading={false} error={null} onClose={vi.fn()} />);
 
     expect(screen.getByText('No TaskSpec captured for this task.')).toBeInTheDocument();
+    expandDebugInternals();
     expect(screen.getByText(/attempt 2/i)).toBeInTheDocument();
     expect(screen.getByText(/not-a-date/i)).toBeInTheDocument();
     expect(screen.getByText(/Unserializable Object value/i)).toBeInTheDocument();
@@ -741,6 +771,7 @@ describe('TaskDetailPanel', () => {
 
     render(<TaskDetailPanel task={task} loading={false} error={null} onClose={vi.fn()} />);
 
+    expandDebugInternals();
     expect(screen.getByText('No commands captured for the latest run.')).toBeInTheDocument();
     expect(screen.getByText('No artifacts persisted for the latest run.')).toBeInTheDocument();
   });
@@ -774,6 +805,9 @@ describe('TaskDetailPanel', () => {
     });
 
     render(<TaskDetailPanel task={task} loading={false} error={null} onClose={vi.fn()} />);
+
+    expect(screen.queryByTestId('envelope-count-badge')).not.toBeInTheDocument();
+    expandDebugInternals();
 
     expect(screen.getAllByText(/Canonical envelope objective/)).toHaveLength(2);
     expect(screen.getByTestId('envelope-count-badge')).toHaveTextContent('1 envelope');
@@ -823,6 +857,7 @@ describe('TaskDetailPanel', () => {
 
     expect(screen.queryByText('Acceptance Criteria')).not.toBeInTheDocument();
     expect(screen.queryByText('Clarification Questions')).not.toBeInTheDocument();
+    expandDebugInternals();
     expect(screen.getAllByText(/unknown time/i).length).toBeGreaterThan(0);
     expect(screen.getByText('Command 1')).toBeInTheDocument();
     expect(screen.getByText('artifact')).toBeInTheDocument();
@@ -868,6 +903,8 @@ describe('TaskDetailPanel', () => {
 
     render(<TaskDetailPanel task={task} loading={false} error={null} onClose={vi.fn()} />);
 
+    expandDebugInternals();
+
     const first = screen.getByText('First event');
     const second = screen.getByText('Second event');
     const third = screen.getByText('Third event');
@@ -892,6 +929,7 @@ describe('TaskDetailPanel', () => {
     render(<TaskDetailPanel task={task} loading={false} error={null} onClose={vi.fn()} />);
 
     expect(screen.getByText('Unknown duration')).toBeInTheDocument();
+    expandDebugInternals();
     expect(screen.queryByText('Provider Deep Links')).not.toBeInTheDocument();
     expect(screen.getByText('No trace metadata available yet.')).toBeInTheDocument();
   });
@@ -907,6 +945,7 @@ describe('TaskDetailPanel', () => {
 
     render(<TaskDetailPanel task={task} loading={false} error={null} onClose={vi.fn()} />);
 
+    expandDebugInternals();
     expect(screen.getByText('Span Status Summary')).toBeInTheDocument();
     const row = screen.getByText('Span Status Counts:').closest('li');
     expect(row).not.toBeNull();
@@ -1208,6 +1247,7 @@ describe('TaskDetailPanel', () => {
       />
     );
 
+    expandDebugInternals();
     expect(await screen.findByText(/Task A trace/i)).toBeInTheDocument();
 
     rerender(
@@ -1219,6 +1259,7 @@ describe('TaskDetailPanel', () => {
       />
     );
 
+    expandDebugInternals();
     expect(await screen.findByText('Trace fetch failed')).toBeInTheDocument();
     expect(screen.queryByText(/Task A trace/i)).not.toBeInTheDocument();
     expect(screen.queryByText('No memory trace records for this task.')).not.toBeInTheDocument();
@@ -1395,8 +1436,8 @@ describe('TaskDetailPanel', () => {
     expect(screen.getByText('CI checks in progress — monitor draft PR checks.')).toBeInTheDocument();
     expect(screen.getByText('#99')).toBeInTheDocument();
     expect(screen.queryByRole('link', { name: /#99/ })).toBeNull();
-    expect(screen.getByText(/#88 · Ready/)).toBeInTheDocument();
-    expect(screen.queryByRole('link', { name: /#88/ })).toBeNull();
+    expect(screen.getAllByText(/#88 · Ready/).length).toBeGreaterThanOrEqual(1);
+    expect(screen.queryAllByRole('link', { name: /#88/ })).toHaveLength(0);
 
     // 2. Passed draft PR
     const passedDraftTask = buildTask({
@@ -1462,10 +1503,293 @@ describe('TaskDetailPanel', () => {
     expect(issueLink).toHaveAttribute('href', 'https://github.com/octocat/code-agent/issues/77');
 
     // Run PR metadata is also rendered
-    const prLink = screen.getByRole('link', { name: /#222/ });
-    expect(prLink).toHaveAttribute('href', 'https://github.com/octocat/code-agent/pull/222');
+    const prLinks = screen.getAllByRole('link', { name: /#222/ });
+    expect(prLinks.length).toBeGreaterThanOrEqual(1);
+    prLinks.forEach((prLink) => {
+      expect(prLink).toHaveAttribute('href', 'https://github.com/octocat/code-agent/pull/222');
+    });
 
     // Branch lineage preserved from task metadata
     expect(screen.getByText('feature/agent-task')).toBeInTheDocument();
+  });
+
+  describe('Phase 4 Decision Summary & Debug / Internals Drawer', () => {
+    it('renders Decision Summary with status, elapsed time, bounded outcome, PR link, changed files, test/review badges, and terminal replay actions', async () => {
+      const longSummary =
+        'First sentence explains the fix. Second sentence confirms tests ran. Third sentence notes PR creation. Fourth sentence should be truncated from top summary for readability.';
+
+      const task = buildTask({
+        status: TaskStatus.COMPLETED,
+        task_text: 'Add Decision Summary card',
+        latest_run: buildLatestRun({
+          started_at: '2026-04-28T00:00:00.000Z',
+          finished_at: '2026-04-28T00:02:15.000Z',
+          summary: longSummary,
+          files_changed_count: 4,
+          files_changed: ['a.ts', 'b.ts', 'c.ts', 'd.ts'],
+          verifier_outcome: {
+            status: 'passed',
+            summary: 'All checks green.',
+            items: [
+              {
+                id: 'v-tests',
+                label: 'test_results',
+                status: 'passed',
+                message: '42 unit tests passed.',
+              },
+            ],
+          },
+          delivery_metadata: {
+            pr_number: 326,
+            pr_url: 'https://github.com/octocat/code-agent/pull/326',
+            pr_draft: true,
+            ci_status: 'passed',
+          },
+          artifacts: [
+            {
+              artifact_id: 'rev-1',
+              artifact_type: 'independent_review_result',
+              name: 'independent_review_result',
+              uri: 'inline://independent_review_result',
+              artifact_metadata: {
+                independent_review_result: {
+                  outcome: 'no_findings',
+                  summary: 'Independent review found no regressions.',
+                  findings: [],
+                },
+              },
+            },
+          ],
+        }),
+      });
+
+      render(<TaskDetailPanel task={task} loading={false} error={null} onClose={vi.fn()} />);
+
+      const summaryRegion = screen.getByRole('region', { name: 'Decision Summary' });
+      expect(within(summaryRegion).getByText('Completed')).toBeInTheDocument();
+      expect(within(summaryRegion).getByText('2m 15s')).toBeInTheDocument();
+      expect(within(summaryRegion).getByText('CI: Passed')).toBeInTheDocument();
+      expect(
+        within(summaryRegion).getByText(/First sentence explains the fix\./)
+      ).toBeInTheDocument();
+      expect(
+        within(summaryRegion).queryByText(/Fourth sentence should be truncated/)
+      ).not.toBeInTheDocument();
+
+      const prLink = within(summaryRegion).getByRole('link', { name: /Draft PR #326 · Draft/ });
+      expect(prLink).toHaveAttribute('href', 'https://github.com/octocat/code-agent/pull/326');
+
+      expect(within(summaryRegion).getByText('4 files changed')).toBeInTheDocument();
+      expect(within(summaryRegion).getByText('a.ts')).toBeInTheDocument();
+      expect(within(summaryRegion).getByText('+1 more')).toBeInTheDocument();
+
+      expect(within(summaryRegion).getByText('42 unit tests passed.')).toBeInTheDocument();
+      expect(
+        within(summaryRegion).getByText('Independent review found no regressions.')
+      ).toBeInTheDocument();
+
+      // Primary actions for terminal task
+      expect(within(summaryRegion).getByRole('button', { name: /Replay Task/ })).toBeInTheDocument();
+      const overrideBtn = within(summaryRegion).getByRole('button', {
+        name: /Replay with Overrides/,
+      });
+      fireEvent.click(overrideBtn);
+      expect(screen.getByRole('dialog', { name: 'Replay With Overrides' })).toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: 'Close replay override modal' }));
+
+      // Full truncated summary preserved inside Debug / Internals
+      expandDebugInternals();
+      expect(screen.getByText('Full Outcome Details')).toBeInTheDocument();
+      expect(screen.getByText(/Fourth sentence should be truncated/)).toBeInTheDocument();
+    });
+
+    it('renders failed task last_error, review findings warning/error badges, and approval actions', () => {
+      const task = buildTask({
+        status: TaskStatus.FAILED,
+        last_error: 'Build failed on TypeScript check.',
+        approval_status: 'pending',
+        approval_type: 'permission_escalation',
+        approval_reason: 'Needs permission to modify CI workflow',
+        created_at: '2026-04-28T00:00:00.000Z',
+        updated_at: '2026-04-28T01:05:00.000Z',
+        latest_run: buildLatestRun({
+          started_at: undefined as unknown as string,
+          finished_at: null,
+          summary: 'Worker exited with error.',
+          verifier_outcome: {
+            status: 'failed',
+            items: [
+              {
+                id: 'v-det',
+                label: 'deterministic_commands',
+                status: 'failed',
+                message: 'tsc exited with code 2.',
+              },
+            ],
+          },
+          artifacts: [
+            {
+              artifact_id: 'rev-2',
+              artifact_type: 'independent_review_result',
+              name: 'independent_review_result',
+              uri: 'inline://independent_review_result',
+              artifact_metadata: {
+                independent_review_result: {
+                  outcome: 'findings',
+                  summary: 'Null dereference in handler.',
+                  findings: [{ severity: 'high', title: 'Null check missing' }],
+                },
+              },
+            },
+          ],
+        }),
+      });
+
+      render(<TaskDetailPanel task={task} loading={false} error={null} onClose={vi.fn()} />);
+
+      const summaryRegion = screen.getByRole('region', { name: 'Decision Summary' });
+      expect(within(summaryRegion).getAllByText('Failed')).toHaveLength(2);
+      expect(within(summaryRegion).getByText('1h 5m')).toBeInTheDocument();
+      expect(within(summaryRegion).getByText('Build failed on TypeScript check.')).toBeInTheDocument();
+      expect(within(summaryRegion).getByText('tsc exited with code 2.')).toBeInTheDocument();
+      expect(within(summaryRegion).getByText('1 Finding')).toBeInTheDocument();
+      expect(within(summaryRegion).getByText('Null dereference in handler.')).toBeInTheDocument();
+      expect(within(summaryRegion).getByText('Approve')).toBeInTheDocument();
+      expect(within(summaryRegion).getByText('Reject')).toBeInTheDocument();
+    });
+
+    it('keeps Debug / Internals collapsed by default with item counts and hides raw internals until expanded', () => {
+      const task = buildTask({
+        status: TaskStatus.PENDING,
+        task_spec: null,
+        timeline: [
+          {
+            id: 't1',
+            event_type: 'task_created',
+            sequence_number: 1,
+            attempt_number: 0,
+            message: 'Created',
+            payload: { raw_key: 'raw_val' },
+            created_at: '2026-04-28T00:00:00.000Z',
+          },
+        ],
+        latest_run: buildLatestRun({
+          started_at: '2026-04-28T00:00:00.000Z',
+          finished_at: null,
+          commands_run: [{ id: 'c1', command: 'npm test', exit_code: 0 }],
+          artifacts: [
+            {
+              artifact_id: 'a1',
+              artifact_type: 'context_envelope',
+              name: 'context_envelope',
+              uri: 'envelope://1',
+              artifact_metadata: {
+                schema_version: 1,
+                objective: 'Hidden until expanded',
+                logical_attempt: 1,
+              },
+            },
+          ],
+        }),
+      });
+
+      render(<TaskDetailPanel task={task} loading={false} error={null} onClose={vi.fn()} />);
+
+      const toggle = screen.getByRole('button', { name: /Debug \/ Internals/i });
+      expect(toggle).toHaveAttribute('aria-expanded', 'false');
+      expect(toggle).toHaveTextContent('1 events · 1 cmds · 1 artifacts · 0 memory');
+
+      expect(screen.queryByText('Memory Trace')).not.toBeInTheDocument();
+      expect(screen.queryByText('Timeline')).not.toBeInTheDocument();
+      expect(screen.queryByText('Commands & Logs')).not.toBeInTheDocument();
+      expect(screen.queryByText('Trace Observability')).not.toBeInTheDocument();
+      expect(screen.queryByText('Dispatch Context Envelopes')).not.toBeInTheDocument();
+      expect(screen.queryByText('Artifacts')).not.toBeInTheDocument();
+
+      fireEvent.click(toggle);
+      expect(toggle).toHaveAttribute('aria-expanded', 'true');
+
+      expect(screen.getByText('Memory Trace')).toBeInTheDocument();
+      expect(screen.getByText('Timeline')).toBeInTheDocument();
+      expect(screen.getByText('Commands & Logs')).toBeInTheDocument();
+      expect(screen.getByText('Trace Observability')).toBeInTheDocument();
+      expect(screen.getByText('Dispatch Context Envelopes')).toBeInTheDocument();
+      expect(screen.getByText('Artifacts')).toBeInTheDocument();
+    });
+
+    it('covers status outcome fallbacks, character truncation, warning review findings, and replay error handling', async () => {
+      vi.mocked(api.replayTask).mockRejectedValueOnce(new Error('Replay rejected by server'));
+
+      const longSingleSentence = `${'word '.repeat(65)}end.`;
+      const completedTask = buildTask({
+        status: TaskStatus.COMPLETED,
+        task_spec: null,
+        latest_run: buildLatestRun({
+          started_at: '2026-04-28T00:00:00.000Z',
+          finished_at: '2026-04-28T00:00:00.450Z',
+          summary: longSingleSentence,
+          files_changed_count: 1,
+          files_changed: ['single.ts'],
+          verifier_outcome: {
+            status: 'warning',
+            summary: 'One skipped test.',
+            items: [],
+          },
+          delivery_metadata: {
+            pr_url: 'https://github.com/octocat/code-agent/pull/999',
+          },
+          artifacts: [
+            {
+              artifact_id: 'rev-warn',
+              artifact_type: 'independent_review_result',
+              name: 'independent_review_result',
+              uri: 'inline://independent_review_result',
+              artifact_metadata: {
+                independent_review_result: {
+                  outcome: 'findings',
+                  summary: 'Minor naming suggestion.',
+                  findings: [{ severity: 'low', title: 'Rename variable' }],
+                },
+              },
+            },
+          ],
+        }),
+      });
+
+      const { rerender } = render(
+        <TaskDetailPanel task={completedTask} loading={false} error={null} onClose={vi.fn()} />
+      );
+
+      const summaryRegion = screen.getByRole('region', { name: 'Decision Summary' });
+      expect(within(summaryRegion).getByText('0.45s')).toBeInTheDocument();
+      expect(within(summaryRegion).getByText('1 file changed')).toBeInTheDocument();
+      expect(within(summaryRegion).getByText('One skipped test.')).toBeInTheDocument();
+      expect(within(summaryRegion).getByText('Minor naming suggestion.')).toBeInTheDocument();
+      expect(within(summaryRegion).getByRole('link', { name: /Open Pull Request/ })).toBeInTheDocument();
+      expect(within(summaryRegion).getByText(/…$/)).toBeInTheDocument();
+
+      fireEvent.click(within(summaryRegion).getByRole('button', { name: /Replay Task/ }));
+      expect(await screen.findByText('Replay rejected by server')).toBeInTheDocument();
+
+      // Status fallback summaries when no summary/error/goal is present
+      const statuses = [
+        { status: TaskStatus.IN_PROGRESS, expected: 'Execution is currently in progress.' },
+        { status: TaskStatus.PENDING, expected: 'Task is queued and waiting to start.' },
+        { status: TaskStatus.COMPLETED, expected: 'Task completed without a detailed summary.' },
+        { status: TaskStatus.CANCELLED, expected: 'Task was cancelled.' },
+        { status: TaskStatus.FAILED, expected: 'Task failed without an error summary.' },
+      ];
+      for (const { status, expected } of statuses) {
+        rerender(
+          <TaskDetailPanel
+            task={buildTask({ status, task_spec: null, latest_run: null })}
+            loading={false}
+            error={null}
+            onClose={vi.fn()}
+          />
+        );
+        expect(screen.getByText(expected)).toBeInTheDocument();
+      }
+    });
   });
 });
