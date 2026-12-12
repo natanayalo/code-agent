@@ -101,6 +101,8 @@ Code Agent.
 | 5 | M32-5: Hermes read-only integration | Complete and verified live on 2026-12-10 | The internal bridge connects only `hermes-local` and the Code Agent API. The `hermes-assistant` token grants `tasks:read` for `dummy`, and MCP exposes `list_tasks` and `get_task`. [Code Agent PR #498](https://github.com/natanayalo/code-agent/pull/498), [Hermes bridge PR #33](https://github.com/natanayalo/hermes-local/pull/33), [boundary verifier PR #34](https://github.com/natanayalo/hermes-local/pull/34), [image pin PR #35](https://github.com/natanayalo/hermes-local/pull/35). |
 | 6 | M32-6: Confirmed write activation | Planned and approval-gated | Approve target repositories and a worker provider, complete remaining worker/sandbox checks, and require confirmation for every submit or cancel. Execution approvals stay in Code Agent. |
 
+M32-6 pilot groundwork shipped in PRs [#501](https://github.com/natanayalo/code-agent/pull/501)–[#505](https://github.com/natanayalo/code-agent/pull/505): an isolated Codex-only worker override, managed Codex OAuth with renewable task leases, and read-only scout fixes for dependency setup, final-response capture, and authenticated Responses stream relay. These changes prepare the Codex worker path; confirmed writes remain gated on repository/provider approval and the worker/sandbox checks above.
+
 M32-5 live verification on 2026-12-10:
 
 - API, Postgres, and Temporal passed Stage 1 checks. Execution readiness
