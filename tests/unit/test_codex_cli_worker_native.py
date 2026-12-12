@@ -785,3 +785,25 @@ def test_codex_native_runs_isolate_all_writable_output_paths_by_hashed_namespace
     assert first_env["CODEX_HOME"] != second_env["CODEX_HOME"]
     assert ".code-agent-scratch" in first_env["CODEX_HOME"]
     assert first_env["DATABASE_URL"] != second_env["DATABASE_URL"]
+
+
+def test_codex_native_command_applies_stage_env_over_adapter_global(
+    tmp_path: Path, monkeypatch: Any
+) -> None:
+    monkeypatch.setenv("CODE_AGENT_CODEX_SCOUT_MODEL", "gpt-5.4-mini")
+    monkeypatch.setenv("CODE_AGENT_CODEX_SCOUT_REASONING_EFFORT", "low")
+    workspace, worker = _setup_native_worker(tmp_path)
+    command, metadata = worker._build_native_command(
+        workspace=workspace,
+        request=WorkerRequest(
+            task_text="Scout improvements",
+            repo_url="https://example.com/repo.git",
+            read_only=True,
+            constraints={"task_type": "scout", "read_only": True},
+        ),
+        final_message_path=tmp_path / "final.txt",
+        runtime_mode=WorkerRuntimeMode.NATIVE_AGENT,
+    )
+    assert command[command.index("--model") + 1] == "gpt-5.4-mini"
+    assert command[command.index("-c") + 1] == 'model_reasoning_effort="low"'
+    assert metadata["model_source"] == "environment"

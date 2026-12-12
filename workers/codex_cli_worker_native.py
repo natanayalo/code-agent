@@ -6,7 +6,7 @@ import json
 import logging
 import os
 import re
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 from tempfile import mkdtemp
@@ -275,6 +275,42 @@ def _resolve_codex_sandbox_mode(
     return sandbox_mode, in_container, repo_approved, read_only_requested
 
 
+def _resolve_codex_model_env(worker: Any, adapter_env: Any) -> dict[str, str]:
+    """Assemble environment variables for Codex model/stage resolution."""
+    secret_env = getattr(worker, "secret_env", None)
+    base_env = secret_env if isinstance(secret_env, Mapping) else os.environ
+    resolved: dict[str, str] = dict(base_env)
+    adapter = getattr(worker, "runtime_adapter", None)
+    adapter_model_env = getattr(adapter, "_model_env", None)
+    if isinstance(adapter_model_env, Mapping):
+        resolved.update(adapter_model_env)
+    if isinstance(adapter_env, Mapping):
+        resolved.update(adapter_env)
+    return resolved
+
+
+def _build_native_sandbox_metadata(
+    *,
+    sandbox_mode: str,
+    in_container: bool,
+    repo_approved: bool,
+    read_only_requested: bool,
+    model_exec: Any,
+) -> dict[str, Any]:
+    """Assemble sandbox and model provenance metadata for a native Codex run."""
+    return {
+        "sandbox_mode": sandbox_mode,
+        "in_container": in_container,
+        "repo_approved": repo_approved,
+        "read_only_requested": read_only_requested,
+        "model": model_exec.model,
+        "reasoning_effort": model_exec.reasoning_effort,
+        "model_source": model_exec.model_source,
+        "reasoning_effort_source": model_exec.reasoning_effort_source,
+        "model_execution": model_exec.model_dump(mode="json"),
+    }
+
+
 class CodexCliWorkerNativeMixin:
     def _resolve_runtime_mode(self, request: WorkerRequest) -> WorkerRuntimeMode:
         """Resolve effective runtime mode from request override or worker defaults."""
@@ -323,21 +359,19 @@ class CodexCliWorkerNativeMixin:
             manifest_worker=manifest_worker,
             adapter_model=adapter_model,
             adapter_reasoning_effort=adapter_effort,
-            env=adapter_env,
+            env=_resolve_codex_model_env(self, adapter_env),
+            task_spec=request.task_spec,
+            read_only=read_only_requested,
         )
 
         model_exec = model_config.to_metadata()
-        sandbox_metadata = {
-            "sandbox_mode": sandbox_mode,
-            "in_container": in_container,
-            "repo_approved": repo_approved,
-            "read_only_requested": read_only_requested,
-            "model": model_exec.model,
-            "reasoning_effort": model_exec.reasoning_effort,
-            "model_source": model_exec.model_source,
-            "reasoning_effort_source": model_exec.reasoning_effort_source,
-            "model_execution": model_exec.model_dump(mode="json"),
-        }
+        sandbox_metadata = _build_native_sandbox_metadata(
+            sandbox_mode=sandbox_mode,
+            in_container=in_container,
+            repo_approved=repo_approved,
+            read_only_requested=read_only_requested,
+            model_exec=model_exec,
+        )
 
         command = [
             executable,

@@ -9,6 +9,7 @@ from typing import Any, Literal
 
 from pydantic import Field
 
+from orchestrator.hierarchical_budget_wall_time import compute_human_wait_seconds
 from orchestrator.state import OrchestratorModel, OrchestratorState, WorkerResult
 from tools.numeric import coerce_non_negative_int_like, coerce_positive_int_like
 
@@ -309,6 +310,9 @@ def _compute_wall_seconds_used(state: OrchestratorState) -> float:
     timeline_span = (
         (max(created_ats) - min(created_ats)).total_seconds() if len(created_ats) >= 2 else 0.0
     )
+    active_timeline_span = max(
+        timeline_span - compute_human_wait_seconds(state.timeline_events), 0.0
+    )
 
     all_results = [
         state.result,
@@ -320,7 +324,7 @@ def _compute_wall_seconds_used(state: OrchestratorState) -> float:
         for r in all_results
         if r and r.budget_usage
     )
-    return max(max(timeline_span, 0.0), summed_wall)
+    return max(active_timeline_span, summed_wall)
 
 
 def _repair_counts(

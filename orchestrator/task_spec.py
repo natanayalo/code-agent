@@ -28,6 +28,7 @@ from orchestrator.constants import (
 )
 from orchestrator.nodes.utils import (
     _dedupe_preserving_order,
+    _strip_negated_constraint_clauses,
     _strip_negated_refactor_requests,
 )
 from orchestrator.state import (
@@ -126,11 +127,16 @@ def _resolve_risk_level(
     explicit = explicit_risk.strip().lower() if isinstance(explicit_risk, str) else "low"
     risk = "low"
 
+    is_read_only = constraints.get("read_only") is True or task_type == "scout"
     destructive = is_destructive_task(task_text, constraints)
-    if destructive or contains_marker(task_text, HIGH_RISK_MARKERS):
+    if destructive:
         risk = _max_risk(risk, "high")
-    if contains_marker(task_text, CRITICAL_MARKERS):
-        risk = _max_risk(risk, "critical")
+    if not is_read_only:
+        active_risk_text = _strip_negated_constraint_clauses(task_text)
+        if contains_marker(active_risk_text, HIGH_RISK_MARKERS):
+            risk = _max_risk(risk, "high")
+        if contains_marker(active_risk_text, CRITICAL_MARKERS):
+            risk = _max_risk(risk, "critical")
     if task_type in {"refactor", "review_fix"} or (task_plan is not None and task_plan.triggered):
         risk = _max_risk(risk, "medium")
 
@@ -567,6 +573,7 @@ def _check_task_text_for_escalation(
     if task_plan and task_plan.steps:
         for step in task_plan.steps:
             text_to_check += " " + step.title + " " + step.expected_outcome
+    text_to_check = _strip_negated_constraint_clauses(text_to_check)
 
     if repo_profile.protected_paths:
         patterns = []

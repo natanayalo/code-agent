@@ -496,3 +496,132 @@ def test_resolve_worker_model_execution_guards_value_error() -> None:
         task_constraints={"model": "auto-gemini-2.5"},
     )
     assert meta_auto is None
+
+
+def test_resolve_codex_stage_detection() -> None:
+    from workers.model_config import resolve_codex_stage
+
+    assert resolve_codex_stage(task_constraints={"task_type": "scout", "read_only": True}) == (
+        "scout"
+    )
+    assert resolve_codex_stage(task_constraints={"read_only": True}) == "investigation"
+    assert resolve_codex_stage(task_constraints={"task_type": "investigation"}) == "investigation"
+    assert (
+        resolve_codex_stage(task_spec={"allowed_actions": ["read_repo_files"]}) == "investigation"
+    )
+    assert resolve_codex_stage(stage="review") == "review"
+    assert resolve_codex_stage(task_constraints={"codex_stage": "review"}) == "review"
+    assert resolve_codex_stage(task_constraints={"task_type": "bugfix"}) == "coding"
+    assert resolve_codex_stage() == "coding"
+
+
+@pytest.mark.parametrize(
+    ("stage_kwargs", "model_env_var", "effort_env_var", "expected_model", "expected_effort"),
+    [
+        (
+            {"task_constraints": {"task_type": "scout", "read_only": True}},
+            "CODE_AGENT_CODEX_SCOUT_MODEL",
+            "CODE_AGENT_CODEX_SCOUT_REASONING_EFFORT",
+            "gpt-5.4-mini",
+            "low",
+        ),
+        (
+            {"task_constraints": {"read_only": True}},
+            "CODE_AGENT_CODEX_INVESTIGATION_MODEL",
+            "CODE_AGENT_CODEX_INVESTIGATION_REASONING_EFFORT",
+            "gpt-5.4-mini",
+            "medium",
+        ),
+        (
+            {"task_constraints": {"task_type": "investigation"}},
+            "CODE_AGENT_CODEX_INVESTIGATION_MODEL",
+            "CODE_AGENT_CODEX_INVESTIGATION_REASONING_EFFORT",
+            "gpt-5.4-mini",
+            "medium",
+        ),
+        (
+            {"task_constraints": {"task_type": "feature", "read_only": False}},
+            "CODE_AGENT_CODEX_CODING_MODEL",
+            "CODE_AGENT_CODEX_CODING_REASONING_EFFORT",
+            "gpt-6-luna",
+            "high",
+        ),
+        (
+            {"stage": "review"},
+            "CODE_AGENT_CODEX_REVIEW_MODEL",
+            "CODE_AGENT_CODEX_REVIEW_REASONING_EFFORT",
+            "gpt-5.4",
+            "medium",
+        ),
+    ],
+)
+def test_resolve_codex_model_config_stage_env_fallbacks(
+    stage_kwargs: dict[str, object],
+    model_env_var: str,
+    effort_env_var: str,
+    expected_model: str,
+    expected_effort: str,
+) -> None:
+    env = {
+        "CODE_AGENT_CODEX_MODEL": "gpt-global",
+        "CODE_AGENT_CODEX_REASONING_EFFORT": "xhigh",
+        model_env_var: expected_model,
+        effort_env_var: expected_effort,
+    }
+    cfg = resolve_codex_model_config(
+        adapter_model="gpt-global",
+        adapter_reasoning_effort="xhigh",
+        env=env,
+        **stage_kwargs,  # type: ignore[arg-type]
+    )
+    assert cfg.model == expected_model
+    assert cfg.model_source == "environment"
+    assert cfg.reasoning_effort == expected_effort
+    assert cfg.reasoning_effort_source == "environment"
+
+
+def test_resolve_codex_stage_env_precedence_with_profile_and_override() -> None:
+    env = {
+        "CODE_AGENT_CODEX_SCOUT_MODEL": "gpt-5.4-mini",
+        "CODE_AGENT_CODEX_SCOUT_REASONING_EFFORT": "low",
+        "CODE_AGENT_CODEX_MODEL": "gpt-6-luna",
+        "CODE_AGENT_CODEX_REASONING_EFFORT": "high",
+    }
+    profile_cfg = resolve_codex_model_config(
+        task_constraints={"task_type": "scout"},
+        manifest_worker={"model": "gpt-profile", "reasoning_effort": "medium"},
+        env=env,
+    )
+    assert profile_cfg.model == "gpt-profile"
+    assert profile_cfg.model_source == "worker_profile"
+    assert profile_cfg.reasoning_effort == "medium"
+    assert profile_cfg.reasoning_effort_source == "worker_profile"
+
+    override_cfg = resolve_codex_model_config(
+        task_constraints={
+            "task_type": "scout",
+            "codex_model": "gpt-override",
+            "codex_reasoning_effort": "high",
+        },
+        manifest_worker={"model": "gpt-profile", "reasoning_effort": "medium"},
+        env=env,
+    )
+    assert override_cfg.model == "gpt-override"
+    assert override_cfg.model_source == "task_override"
+    assert override_cfg.reasoning_effort == "high"
+    assert override_cfg.reasoning_effort_source == "task_override"
+
+
+def test_codex_exec_adapter_preserves_stage_env_without_exposing_to_subprocess() -> None:
+    from workers.codex_exec_adapter import CodexExecCliRuntimeAdapter
+
+    adapter = CodexExecCliRuntimeAdapter.from_env(
+        {
+            "PATH": "/usr/bin",
+            "CODE_AGENT_CODEX_MODEL": "gpt-6-luna",
+            "CODE_AGENT_CODEX_SCOUT_MODEL": "gpt-5.4-mini",
+            "CODE_AGENT_CODEX_SCOUT_REASONING_EFFORT": "low",
+        }
+    )
+    assert "CODE_AGENT_CODEX_SCOUT_MODEL" not in adapter.env
+    assert adapter._model_env["CODE_AGENT_CODEX_SCOUT_MODEL"] == "gpt-5.4-mini"

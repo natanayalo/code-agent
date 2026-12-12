@@ -587,3 +587,95 @@ def test_build_task_spec_refactor_classification_distinguishes_negation(
         target_branch="master",
     )
     assert spec.task_type == expected_type
+
+
+@pytest.mark.parametrize(
+    "constraints",
+    [
+        {"read_only": True},
+        {"task_type": "scout"},
+    ],
+)
+def test_read_only_and_scout_ignore_risk_marker_text_scanning(
+    constraints: dict[str, object],
+) -> None:
+    """Read-only and scout tasks should not pause for approval due to risk keywords."""
+    spec = build_task_spec(
+        task_text="Inspect auth, security, schema migrations, billing, and secret handling",
+        repo_url="https://github.com/natanayalo/code-agent",
+        target_branch="master",
+        constraints=constraints,
+    )
+
+    assert spec.risk_level == "low"
+    assert spec.requires_permission is False
+    assert validate_task_spec_policy(spec) == []
+
+
+@pytest.mark.parametrize(
+    ("extra_constraints", "expected_risk"),
+    [
+        ({"requires_approval": True}, "low"),
+        ({"destructive_action": True}, "high"),
+    ],
+)
+def test_read_only_still_requires_permission_for_explicit_gates(
+    extra_constraints: dict[str, object],
+    expected_risk: str,
+) -> None:
+    """Explicit requires_approval or destructive_action still requires approval on read-only."""
+    spec = build_task_spec(
+        task_text="Inspect repository files",
+        repo_url="https://github.com/natanayalo/code-agent",
+        target_branch="master",
+        constraints={"read_only": True, **extra_constraints},
+    )
+
+    assert spec.risk_level == expected_risk
+    assert spec.requires_permission is True
+    assert validate_task_spec_policy(spec) == []
+
+
+@pytest.mark.parametrize(
+    ("task_text", "expected_risk", "expected_permission"),
+    [
+        ("Update README docs. Do not touch docs/security/.", "low", False),
+        ("Fix parser bug. Don't touch auth or billing.", "low", False),
+        ("Add unit tests; do not modify db/migrations/ or schema files.", "low", False),
+        ("Refactor helper (avoid touching permission or security files).", "medium", False),
+        ("Fix bug without touching secrets.", "low", False),
+        ("Do not touch docs/security/, but update auth middleware.", "critical", True),
+        ("Do not touch docs/security/. Update migration scripts.", "high", True),
+    ],
+)
+def test_negated_constraint_clauses_do_not_trigger_false_risk_escalation(
+    task_text: str,
+    expected_risk: str,
+    expected_permission: bool,
+) -> None:
+    """Negated scope constraints must be stripped before risk-marker scanning."""
+    spec = build_task_spec(
+        task_text=task_text,
+        repo_url="https://github.com/natanayalo/code-agent",
+        target_branch="master",
+    )
+
+    assert spec.risk_level == expected_risk
+    assert spec.requires_permission is expected_permission
+    assert validate_task_spec_policy(spec) == []
+
+
+def test_apply_repo_profile_ignores_negated_protected_path_clause() -> None:
+    from orchestrator.repo_profile import RepoProfile
+    from orchestrator.task_spec import apply_repo_profile_to_task_spec
+
+    spec = build_task_spec(
+        task_text="Update README. Do not touch docs/security/.",
+        repo_url="https://github.com/natanayalo/code-agent",
+        target_branch="master",
+    )
+    profile = RepoProfile.model_validate({"protected_paths": ["docs/security/*"]})
+    merged = apply_repo_profile_to_task_spec(spec, profile)
+
+    assert merged.risk_level == "low"
+    assert merged.requires_permission is False

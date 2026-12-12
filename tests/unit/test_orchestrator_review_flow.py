@@ -466,3 +466,82 @@ async def test_review_result_preserves_workspace_id():
     args, _ = mock_reviewer.run.call_args
     worker_request = args[0]
     assert worker_request.workspace_id == "ws-dispatch-123"
+
+
+@pytest.mark.anyio
+async def test_review_result_applies_review_stage_env_for_codex(monkeypatch):
+    monkeypatch.setenv("CODE_AGENT_CODEX_REVIEW_MODEL", "gpt-5.4")
+    monkeypatch.setenv("CODE_AGENT_CODEX_REVIEW_REASONING_EFFORT", "medium")
+    monkeypatch.setenv("CODE_AGENT_CODEX_MODEL", "gpt-6-luna")
+    state = OrchestratorState.model_validate(
+        {
+            "task": {"task_text": "add a feature"},
+            "verification": {"status": "passed", "items": []},
+            "result": {
+                "status": "success",
+                "summary": "added feature",
+                "files_changed": ["feature.py"],
+            },
+            "dispatch": {"worker_type": "antigravity"},
+        }
+    )
+
+    mock_codex = AsyncMock()
+    review_payload = {
+        "summary": "ok",
+        "confidence": 1.0,
+        "outcome": "no_findings",
+        "findings": [],
+    }
+    mock_codex.run.return_value = WorkerResult(
+        status="success",
+        summary="ok",
+        json_payload=review_payload,
+    )
+
+    res = await review_result(state, worker_factory={"codex": mock_codex})
+    assert res["current_step"] == "review_result"
+    worker_request = mock_codex.run.call_args.args[0]
+    assert worker_request.constraints["codex_stage"] == "review"
+    assert worker_request.model_execution is not None
+    assert worker_request.model_execution.model == "gpt-5.4"
+    assert worker_request.model_execution.reasoning_effort == "medium"
+    assert worker_request.model_execution.model_source == "environment"
+
+
+@pytest.mark.anyio
+async def test_review_result_preserves_task_override_over_review_stage_env(monkeypatch):
+    monkeypatch.setenv("CODE_AGENT_CODEX_REVIEW_MODEL", "gpt-5.4")
+    state = OrchestratorState.model_validate(
+        {
+            "task": {
+                "task_text": "add a feature",
+                "constraints": {"codex_model": "gpt-6-override"},
+            },
+            "verification": {"status": "passed", "items": []},
+            "result": {
+                "status": "success",
+                "summary": "added feature",
+                "files_changed": ["feature.py"],
+            },
+            "dispatch": {"worker_type": "antigravity"},
+        }
+    )
+
+    mock_codex = AsyncMock()
+    mock_codex.run.return_value = WorkerResult(
+        status="success",
+        summary="ok",
+        json_payload={
+            "summary": "ok",
+            "confidence": 1.0,
+            "outcome": "no_findings",
+            "findings": [],
+        },
+    )
+
+    await review_result(state, worker_factory={"codex": mock_codex})
+    worker_request = mock_codex.run.call_args.args[0]
+    assert worker_request.model_execution is not None
+    assert worker_request.model_execution.model == "gpt-6-override"
+    assert worker_request.model_execution.model_source == "task_override"
