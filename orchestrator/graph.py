@@ -48,6 +48,7 @@ from orchestrator.constants import (
 )
 from orchestrator.context_envelope import assemble_context_envelope
 from orchestrator.decomposition import decompose_task_plan
+from orchestrator.execution_planning import resolve_execution_plan
 from orchestrator.hierarchical_budget import (
     attach_hierarchical_budget_usage,
     check_pre_dispatch_budget_gate,
@@ -71,6 +72,7 @@ from orchestrator.nodes.utils import (
     _progress_update,
     _task_complexity_reason,
     _timeline_event,
+    _timeline_events,
 )
 from orchestrator.nodes.verification import VERIFIER_REPAIR_REQUEST_CONSTRAINT
 from orchestrator.nodes.verification import (
@@ -103,6 +105,7 @@ from orchestrator.state import (
     PersistMemoryEntry,
     RouteDecision,
     SessionStateUpdate,
+    TaskPlan,
     TaskSpec,
     WorkerDispatch,
     WorkerType,
@@ -2240,6 +2243,15 @@ def _build_task_spec_and_route_response(
     if unified_attempted:
         _record_unified_attempted_telemetry(task_spec_brain_report, route_brain_report)
 
+    proposal = task_spec_brain_report.execution_plan if task_spec_brain_report else None
+    fallback_reason = (
+        task_spec_brain_report.execution_plan_error if task_spec_brain_report else None
+    ) or ("missing_plan" if unified_attempted else "planner_not_used")
+    task_spec, task_plan, planning = resolve_execution_plan(
+        state, task_spec, proposal, fallback_reason
+    )
+    if task_plan is not None and state.task_plan is None:
+        task_spec = apply_repo_profile_to_task_spec(task_spec, state.repo_profile, task_plan)
     policy_violations = validate_task_spec_policy(task_spec)
     progress_message = "task spec and route generated"
     if policy_violations:
@@ -2251,6 +2263,7 @@ def _build_task_spec_and_route_response(
         "task_spec": task_spec.model_dump(mode="json"),
         "route": route.model_dump(mode="json"),
         "policy_violations": policy_violations,
+        "execution_planning": planning,
     }
     if task_spec_brain_report is not None or route_brain_report is not None:
         event_payload["brain"] = {
@@ -2281,17 +2294,36 @@ def _build_task_spec_and_route_response(
         "current_step": "generate_task_spec_and_route",
         "task_spec": task_spec.model_dump(),
         "route": route.model_dump(),
+        "task_plan": task_plan.model_dump() if task_plan is not None else None,
         "progress_updates": _progress_update(state, progress_message),
-        **_timeline_event(
-            state,
-            TimelineEventType.TASK_SPEC_AND_ROUTE_GENERATED,
-            message="TaskSpec and route generated for worker dispatch.",
-            payload=event_payload,
-        ),
+        **_task_spec_and_route_timeline(state, event_payload, task_plan),
     }
 
     _apply_response_policy_and_clarification(state, response, task_spec, policy_violations)
     return response
+
+
+def _task_spec_and_route_timeline(
+    state: OrchestratorState,
+    event_payload: dict[str, Any],
+    task_plan: TaskPlan | None,
+) -> dict[str, Any]:
+    timeline = [
+        (
+            TimelineEventType.TASK_SPEC_AND_ROUTE_GENERATED,
+            "TaskSpec and route generated for worker dispatch.",
+            event_payload,
+        )
+    ]
+    if task_plan is not None and state.task_plan is None:
+        timeline.append(
+            (
+                TimelineEventType.TASK_PLANNED,
+                "Model proposed a validated execution plan.",
+                {"planning": "generated", **task_plan.model_dump(mode="json")},
+            )
+        )
+    return _timeline_events(state, *timeline)
 
 
 def _record_unified_attempted_telemetry(
@@ -2471,6 +2503,7 @@ async def _execute_unified_brain_method(
             enabled=True,
             provider=provider_name,
             error=(f"{type(exc).__name__}: {detail}" if detail else type(exc).__name__),
+            execution_plan_error="timeout" if isinstance(exc, TimeoutError) else "planner_error",
         )
         route_brain_report = RouteBrainMergeReport(
             enabled=True,
@@ -2534,6 +2567,8 @@ def _apply_unified_brain_suggestion(
         suggestion=task_spec_suggestion,
         provider=provider_name,
     )
+    task_spec_brain_report.execution_plan = getattr(suggestion, "execution_plan", None)
+    task_spec_brain_report.execution_plan_error = getattr(suggestion, "plan_fallback_reason", None)
     state_for_route = state.model_copy(update={"task_spec": task_spec})
     routable_profiles = (
         _routable_execution_profiles(state_for_route, available_profiles, available_workers)

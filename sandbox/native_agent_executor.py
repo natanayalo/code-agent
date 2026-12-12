@@ -703,7 +703,7 @@ class DockerNativeAgentExecutor:
                     raise NativeAgentExecutorError(
                         "Managed Codex requires a private network and lease-only credentials"
                     )
-                if read_only_workspace:
+                if read_only_workspace or scratch_namespace:
                     _stage_codex_result_file(artifact_root)
                 lease = CodexTaskLease(workspace.workspace_path, context.codex_model or "")
                 lease_config = lease.stage_config(agent_home)

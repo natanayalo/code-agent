@@ -447,7 +447,7 @@ class CodexCliWorkerNativeMixin:
         node_root.mkdir(parents=True, exist_ok=True)
         artifact_root = node_root / "native-agent-runner" if request.scratch_namespace else None
         output_root = node_root
-        if managed_home is not None and read_only:
+        if managed_home is not None and (read_only or request.scratch_namespace):
             artifact_root = Path(mkdtemp(prefix="native-agent-runner-", dir=node_root))
             artifact_root.chmod(0o755)
             output_root = artifact_root

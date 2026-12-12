@@ -16,7 +16,7 @@ from orchestrator.graph import (
     summarize_result,
     verify_result,
 )
-from orchestrator.nodes.ingestion import classify_task, ingest_task, plan_task
+from orchestrator.nodes.ingestion import classify_task, ingest_task
 from orchestrator.nodes.utils import _timeline_events
 from orchestrator.state import OrchestratorState, TaskTimelineEventState
 
@@ -41,19 +41,6 @@ def test_load_memory_emits_event():
     res = load_memory(state)
     assert len(res["timeline_events"]) == 1
     assert res["timeline_events"][0].event_type == TimelineEventType.MEMORY_LOADED
-
-
-def test_plan_task_emits_event_when_generated():
-    state = OrchestratorState.model_validate(
-        {
-            "task": {"task_text": "Refactor architecture across files"},
-            "task_kind": "architecture",
-        }
-    )
-    res = plan_task(state)
-    assert len(res["timeline_events"]) == 1
-    assert res["timeline_events"][0].event_type == TimelineEventType.TASK_PLANNED
-    assert res["timeline_events"][0].payload["planning"] == "generated"
 
 
 @pytest.mark.asyncio

@@ -61,13 +61,34 @@ def _initialize_scout(root: Path, workspace_id: str, task_id: str) -> None:
     assert any("skipped for scout" in update for update in result["progress_updates"])
 
 
+def _probe_access(command: list[str], artifact_root: Path, *, read_only: bool) -> list[str]:
+    repo_access = 'test ! -w "$PWD"' if read_only else 'test -w "$PWD"'
+    return [
+        "/bin/sh",
+        "-ec",
+        "test ! -e /run/code-agent/codex-login && test ! -e /run/code-agent/codex-lease && "
+        f'test ! -e "$CODEX_HOME/auth.json" && {repo_access} && test ! -w "$1" && '
+        'shift && exec "$@"',
+        "managed-codex-test",
+        str(artifact_root),
+        *command,
+    ]
+
+
 def _exercise(
-    tmp_path: Path, image: str, *, cancel: bool, scratch_namespace: str | None = None
+    tmp_path: Path,
+    image: str,
+    *,
+    cancel: bool,
+    scratch_namespace: str | None = None,
+    read_only: bool = True,
 ) -> None:
     tmp_path.mkdir()
     workspace = tmp_path / "workspace"
     repo = workspace / "repo"
     repo.mkdir(parents=True)
+    if not read_only:
+        subprocess.run(["git", "init", "-q", str(workspace)], check=True)
     home = tmp_path / "dedicated-login"
     home.mkdir(mode=0o700)
     save_login(home, "initial")
@@ -75,7 +96,7 @@ def _exercise(
     request = native_executor_workspace_handle(
         workspace_path=workspace, repo_path=repo, task_id=task_id
     )
-    if not cancel:
+    if read_only and not cancel:
         (repo / "requirements.txt").write_text("synthetic-only\n", encoding="utf-8")
         _initialize_scout(tmp_path, request.workspace_id, task_id)
         assert not (repo / ".venv").exists()
@@ -87,7 +108,7 @@ def _exercise(
     run, _ = worker._prepare_native_agent_run_request(
         WorkerRequest(
             task_text="Return the offline marker.",
-            read_only=True,
+            read_only=read_only,
             scratch_namespace=scratch_namespace,
         ),
         request,
@@ -96,18 +117,12 @@ def _exercise(
         None,
     )
     assert run.artifact_root and run.final_message_path
-    command = [
-        "/bin/sh",
-        "-ec",
-        "test ! -e /run/code-agent/codex-login && test ! -e /run/code-agent/codex-lease && "
-        'test ! -e "$CODEX_HOME/auth.json" && test ! -w "$PWD" && test ! -w "$1" && '
-        'shift && exec "$@"',
-        "managed-codex-test",
-        str(run.artifact_root),
-        *run.command,
-    ]
-    if cancel:
-        command = ["/bin/sh", "-c", "sleep 60"]
+    assert run.final_message_path.parent == run.artifact_root
+    command = (
+        ["/bin/sh", "-c", "sleep 60"]
+        if cancel
+        else _probe_access(list(run.command), run.artifact_root, read_only=read_only)
+    )
     result = _OfflineExecutor(image=image).run(
         command=command,
         prompt=None if cancel else "Return the offline marker.",
@@ -148,7 +163,11 @@ def main() -> None:
     print("PASS: dispatch recognizes the managed login without a worker-local credential file.")
     _exercise(root / "success", image, cancel=False)
     _exercise(root / "node-scoped", image, cancel=False, scratch_namespace="offline-node")
+    _exercise(
+        root / "node-coding", image, cancel=False, scratch_namespace="coding-node", read_only=False
+    )
     print("PASS: both scouts saved their final message with read-only repositories.")
+    print("PASS: the coding node saved its final message in the mounted artifact directory.")
     print("PASS: lockfile-free scouts recovered from a synthetic OAuth 401.")
     _exercise(root / "cancel", image, cancel=True)
     print("PASS: cancellation revoked the lease and cleaned up the disposable Docker network.")
