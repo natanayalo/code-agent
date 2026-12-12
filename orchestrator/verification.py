@@ -488,6 +488,8 @@ def _build_independent_verifier_request(
     constraints = dict(state.task.constraints)
     constraints["read_only"] = True
     constraints.pop(_POST_WORKER_VERIFICATION_COMMANDS_CONSTRAINT, None)
+    if model := constraints.pop("independent_verifier_codex_model", None):
+        constraints["codex_model"] = model
     if effort := constraints.pop("independent_verifier_codex_reasoning_effort", None):
         constraints["codex_reasoning_effort"] = effort
     if constraints.get("granted_permission") != ToolPermissionLevel.WORKSPACE_WRITE:
@@ -617,6 +619,17 @@ async def _execute_verifier_worker(
                 worker.run(request, system_prompt=f"{prompt}\n\n{handoff}".rstrip()),
                 timeout=timeout_seconds + _INDEPENDENT_VERIFIER_TIMEOUT_GRACE_SECONDS,
             )
+
+            if model := verifier_result.model_execution:
+                logger.info(
+                    "Independent verifier execution task=%s provider=%s model=%s "
+                    "effort=%s timeout_s=%s",
+                    state.task.task_id,
+                    model.provider,
+                    model.model,
+                    model.reasoning_effort,
+                    timeout_seconds,
+                )
 
             if verifier_result.stdout:
                 set_current_span_attribute(NATIVE_AGENT_STDOUT_ATTRIBUTE, verifier_result.stdout)
