@@ -25,6 +25,13 @@ from db.models import (
     TaskTimelineEvent,
     WorkerRun,
 )
+from privacy.completion import (
+    ReviewVerdict,
+    TestVerdict,
+    draft_pr_url,
+    independent_review_verdict,
+    select_test_verdict,
+)
 from repositories.sqlalchemy_client_tokens import utc_aware
 
 _APPROVAL_INTERACTION_TYPES = frozenset(
@@ -116,6 +123,10 @@ class BridgeObservedTaskRecord:
     failure_event_hint: str | None
     failure_event_message: str | None
     created_by_client_id: str | None = None
+    latest_run_draft_pr_url: str | None = None
+    latest_run_changed_files: list[str] | None = None
+    latest_run_test_verdict: TestVerdict | None = None
+    latest_run_review_verdict: ReviewVerdict | None = None
 
 
 @dataclass(frozen=True)
@@ -141,6 +152,73 @@ class _FailureEventSummary:
     failure_kind: str | None = None
     next_action_hint: str | None = None
     message: str | None = None
+
+
+def _build_observed_task_record(
+    *,
+    task: Task,
+    latest_run: WorkerRun | None,
+    pending: _PendingInteractionSummary,
+    failure_event: _FailureEventSummary,
+    failed_node_kind: str | None,
+) -> BridgeObservedTaskRecord:
+    """Assemble one hydrated BridgeObservedTaskRecord from loaded task relations."""
+    constraints = task.constraints if isinstance(task.constraints, Mapping) else None
+    outcome = latest_run.verifier_outcome if latest_run else None
+    verification_items = outcome.get("items") if isinstance(outcome, Mapping) else None
+    changed_files = latest_run.files_changed if latest_run else None
+    artifact_index = latest_run.artifact_index if latest_run else None
+    return BridgeObservedTaskRecord(
+        task_id=task.id,
+        repo_url=str(task.repo_url),
+        branch=task.branch,
+        status=_enum_str(task.status) or "pending",
+        chosen_worker=_enum_str(task.chosen_worker),
+        chosen_profile=task.chosen_profile,
+        runtime_mode=_enum_str(task.runtime_mode),
+        orchestration_runtime=_enum_str(task.orchestration_runtime),
+        attempt_count=int(task.attempt_count or 0),
+        created_at=utc_aware(task.created_at),
+        updated_at=utc_aware(task.updated_at),
+        last_error=task.last_error,
+        approval_required_flag=bool(constraints.get("requires_approval") if constraints else False),
+        approval_meta=_copy_safe_approval_meta(constraints),
+        latest_run_worker=_enum_str(latest_run.worker_type) if latest_run else None,
+        latest_run_status=_enum_str(latest_run.status) if latest_run else None,
+        latest_run_summary=latest_run.summary if latest_run else None,
+        latest_run_verifier_meta=_copy_safe_verifier_meta(
+            latest_run.verifier_outcome if latest_run else None
+        ),
+        latest_run_requested_permission=(latest_run.requested_permission if latest_run else None),
+        latest_run_started_at=(
+            utc_aware(latest_run.started_at)
+            if latest_run and latest_run.started_at is not None
+            else None
+        ),
+        latest_run_finished_at=(
+            utc_aware(latest_run.finished_at)
+            if latest_run and latest_run.finished_at is not None
+            else None
+        ),
+        pending_interaction_count=pending.total_count,
+        pending_approval_count=pending.approval_count,
+        pending_approval_type=pending.approval_type,
+        pending_approval_reason=pending.approval_reason,
+        failed_node_kind=failed_node_kind,
+        failure_event_type=failure_event.event_type,
+        failure_event_kind=failure_event.failure_kind,
+        failure_event_hint=failure_event.next_action_hint,
+        failure_event_message=failure_event.message,
+        created_by_client_id=task.created_by_client_id,
+        latest_run_draft_pr_url=draft_pr_url(latest_run.delivery_metadata if latest_run else None),
+        latest_run_changed_files=changed_files if isinstance(changed_files, list) else None,
+        latest_run_test_verdict=select_test_verdict(
+            verification_items if isinstance(verification_items, list) else ()
+        ),
+        latest_run_review_verdict=independent_review_verdict(
+            artifact_index if isinstance(artifact_index, list) else ()
+        ),
+    )
 
 
 class BridgeTaskObservationRepository:
@@ -268,63 +346,16 @@ class BridgeTaskObservationRepository:
             if non_completed_attempts
             else {}
         )
-
-        records: list[BridgeObservedTaskRecord] = []
-        for task in tasks:
-            constraints = task.constraints if isinstance(task.constraints, Mapping) else None
-            latest_run = latest_runs.get(task.id)
-            pending = pending_map.get(task.id, _PendingInteractionSummary())
-            failure_event = failure_event_map.get(task.id, _FailureEventSummary())
-            records.append(
-                BridgeObservedTaskRecord(
-                    task_id=task.id,
-                    repo_url=str(task.repo_url),
-                    branch=task.branch,
-                    status=_enum_str(task.status) or "pending",
-                    chosen_worker=_enum_str(task.chosen_worker),
-                    chosen_profile=task.chosen_profile,
-                    runtime_mode=_enum_str(task.runtime_mode),
-                    orchestration_runtime=_enum_str(task.orchestration_runtime),
-                    attempt_count=int(task.attempt_count or 0),
-                    created_at=utc_aware(task.created_at),
-                    updated_at=utc_aware(task.updated_at),
-                    last_error=task.last_error,
-                    approval_required_flag=bool(
-                        constraints.get("requires_approval") if constraints else False
-                    ),
-                    approval_meta=_copy_safe_approval_meta(constraints),
-                    latest_run_worker=_enum_str(latest_run.worker_type) if latest_run else None,
-                    latest_run_status=_enum_str(latest_run.status) if latest_run else None,
-                    latest_run_summary=latest_run.summary if latest_run else None,
-                    latest_run_verifier_meta=_copy_safe_verifier_meta(
-                        latest_run.verifier_outcome if latest_run else None
-                    ),
-                    latest_run_requested_permission=(
-                        latest_run.requested_permission if latest_run else None
-                    ),
-                    latest_run_started_at=(
-                        utc_aware(latest_run.started_at)
-                        if latest_run and latest_run.started_at is not None
-                        else None
-                    ),
-                    latest_run_finished_at=(
-                        utc_aware(latest_run.finished_at)
-                        if latest_run and latest_run.finished_at is not None
-                        else None
-                    ),
-                    pending_interaction_count=pending.total_count,
-                    pending_approval_count=pending.approval_count,
-                    pending_approval_type=pending.approval_type,
-                    pending_approval_reason=pending.approval_reason,
-                    failed_node_kind=failed_node_map.get(task.id),
-                    failure_event_type=failure_event.event_type,
-                    failure_event_kind=failure_event.failure_kind,
-                    failure_event_hint=failure_event.next_action_hint,
-                    failure_event_message=failure_event.message,
-                    created_by_client_id=task.created_by_client_id,
-                )
+        return [
+            _build_observed_task_record(
+                task=task,
+                latest_run=latest_runs.get(task.id),
+                pending=pending_map.get(task.id, _PendingInteractionSummary()),
+                failure_event=failure_event_map.get(task.id, _FailureEventSummary()),
+                failed_node_kind=failed_node_map.get(task.id),
             )
-        return records
+            for task in tasks
+        ]
 
     def _load_latest_runs(self, task_ids: list[str]) -> dict[str, WorkerRun]:
         stmt = (

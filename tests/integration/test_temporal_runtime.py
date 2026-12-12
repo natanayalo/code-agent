@@ -416,6 +416,66 @@ async def test_temporal_delivery_fails_task_after_failed_verification(session_fa
         assert durable_state is None
 
 
+@pytest.mark.anyio
+async def test_temporal_delivery_emits_structured_completion_evidence(session_factory):
+    notifier = AsyncMock()
+    service = TaskExecutionService(
+        session_factory=session_factory,
+        worker=CodexCliWorker(runtime_adapter=_ScriptedAdapter([])),
+        progress_notifier=notifier,
+    )
+    repo_url = "https://github.com/org/repo.git"
+    snapshot, _ = service.create_task(
+        TaskSubmission(task_text="Update the tests", repo_url=repo_url)
+    )
+    url = "https://github.com/org/repo/pull/5"
+    state = OrchestratorState.model_validate(
+        {
+            "task": {
+                "task_id": snapshot.task_id,
+                "task_text": "Update tests",
+                "repo_url": repo_url,
+            },
+            "result": {
+                "status": "success",
+                "summary": "Updated tests",
+                "files_changed": ["tests/test_example.py"],
+            },
+            "verification": {"status": "passed", "items": [{"label": "tests", "status": "passed"}]},
+            "review": {
+                "reviewer_kind": "independent_reviewer",
+                "summary": "Review completed",
+                "confidence": 1.0,
+                "outcome": "no_findings",
+            },
+        }
+    )
+    with session_scope(session_factory) as session:
+        TemporalTaskStateRepository(session).upsert(
+            task_id=snapshot.task_id, state=state.model_dump(mode="json")
+        )
+
+    async def deliver_draft(state_dict):
+        return {
+            "result": {
+                **state_dict["result"],
+                "delivery_metadata": {"delivery_mode": "draft_pr", "pr_url": url, "pr_draft": True},
+            }
+        }
+
+    activities = TaskExecutionActivities(service=service)
+    activities.deliver_result_node = deliver_draft
+
+    assert await activities.deliver_result(snapshot.task_id) == {"status": "completed"}
+    notifier.notify.assert_awaited_once()
+    event = notifier.notify.await_args.kwargs["event"]
+    assert event.phase == "completed"
+    assert event.completion.pr_url == url
+    assert event.completion.changed_files == ("tests/test_example.py",)
+    assert event.completion.test_verdict == "passed"
+    assert event.completion.review_verdict == "no_findings"
+
+
 async def _run_completion_loop_workflow(
     *,
     session_factory,

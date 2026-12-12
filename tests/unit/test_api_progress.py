@@ -12,6 +12,7 @@ from apps.api.progress import (
     _format_telegram_message,
 )
 from orchestrator.execution import ProgressEvent, SubmissionSession, TaskSubmission
+from privacy.completion import CompletionDetails
 
 
 class _FakeAsyncClient:
@@ -246,6 +247,32 @@ def test_format_telegram_message_truncates_completed_summary_to_platform_limit()
     assert len(message) == 4096
     assert message.startswith("Task task-1 completed.\n\n")
     assert message.endswith("...")
+
+
+def test_terminal_summary_reserves_space_for_draft_and_distinct_verdicts() -> None:
+    event = ProgressEvent(
+        phase="completed",
+        task_id="task-1",
+        session_id="session-1",
+        channel="telegram",
+        external_thread_id="telegram:chat:99",
+        task_text="Run tests",
+        summary="<private>hidden text</private>\n" + "y" * 10_000,
+        completion=CompletionDetails(
+            pr_url="https://github.com/org/repo/pull/3",
+            changed_files=("src/example.py", "tests/test_example.py"),
+            test_verdict="warning",
+            review_verdict="no_findings",
+        ),
+    )
+
+    message = _format_telegram_message(event)
+
+    assert len(message) < 750
+    assert "hidden text" not in message
+    assert "Draft PR: https://github.com/org/repo/pull/3" in message
+    assert "Tests: warning · Review: no findings" in message
+    assert message.endswith("Changed files: src/example.py, tests/test_example.py")
 
 
 def test_format_telegram_message_for_running_phase() -> None:

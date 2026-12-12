@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import asdict
 from datetime import UTC, datetime, time, timedelta
 from typing import Final, Literal
 from zoneinfo import ZoneInfo
@@ -15,6 +16,7 @@ from apps.api.client_tokens import ClientPrincipal
 from apps.api.config import SystemConfig
 from db.enums import TaskStatus, WorkerRunStatus
 from orchestrator.github_repo import github_repo_spec_from_url
+from privacy.completion import ReviewVerdict, TestVerdict, build_completion_details
 from privacy.redaction import sanitize_untrusted_prose
 from repositories import BridgeObservedTaskRecord, BridgeTaskObservationRepository, session_scope
 
@@ -27,6 +29,7 @@ MAX_BRIDGE_PROSE_CHARS = 500
 MAX_BRIDGE_HINT_CHARS = 128
 UNTRUSTED_PROSE_FIELDS: tuple[str, ...] = (
     "result_summary",
+    "changed_files",
     "failure.error_summary",
     "failure.next_action_hint",
     "approval.reason",
@@ -95,6 +98,10 @@ class SafeTaskSummary(SafeObservationModel):
     approval: SafeTaskApproval
     result_summary: str | None = None
     failure: SafeTaskFailure | None = None
+    pr_url: str | None = None
+    changed_files: tuple[str, ...] = ()
+    test_verdict: TestVerdict | None = None
+    review_verdict: ReviewVerdict | None = None
     prose_trust: Literal["untrusted_external"] = "untrusted_external"
     untrusted_fields: tuple[str, ...] = UNTRUSTED_PROSE_FIELDS
 
@@ -399,6 +406,21 @@ def project_safe_task_summary(
     repo_key: str,
 ) -> SafeTaskSummary:
     """Project an authorized repository record into a versioned SafeTaskSummary."""
+    completion = {}
+    if record.status in (TaskStatus.COMPLETED.value, TaskStatus.FAILED.value):
+        completion = asdict(
+            build_completion_details(
+                repo_spec=github_repo_spec_from_url(record.repo_url),
+                pr_url=(
+                    record.latest_run_draft_pr_url
+                    if record.status == TaskStatus.COMPLETED.value
+                    else None
+                ),
+                files_changed=record.latest_run_changed_files or (),
+                test_verdict=record.latest_run_test_verdict,
+                review_verdict=record.latest_run_review_verdict,
+            )
+        )
     return SafeTaskSummary(
         task_id=record.task_id,
         repo_key=repo_key,
@@ -411,6 +433,7 @@ def project_safe_task_summary(
         approval=_extract_safe_approval(record),
         result_summary=_extract_safe_result_summary(record),
         failure=_extract_safe_failure(record),
+        **completion,
     )
 
 
@@ -421,17 +444,7 @@ def project_safe_task_detail(
 ) -> SafeTaskDetail:
     """Project an authorized repository record into a versioned SafeTaskDetail."""
     return SafeTaskDetail(
-        task_id=record.task_id,
-        repo_key=repo_key,
-        branch=record.branch,
-        status=record.status,
-        created_by_client_id=record.created_by_client_id,
-        created_at=record.created_at,
-        updated_at=record.updated_at,
-        worker=_extract_safe_worker(record),
-        approval=_extract_safe_approval(record),
-        result_summary=_extract_safe_result_summary(record),
-        failure=_extract_safe_failure(record),
+        **project_safe_task_summary(record, repo_key=repo_key).model_dump(),
         attempt_count=record.attempt_count,
         orchestration_runtime=record.orchestration_runtime,
         pending_interaction_count=record.pending_interaction_count,

@@ -46,6 +46,7 @@ from orchestrator.execution_types import (
     ProgressEvent,
     ProgressPhase,
 )
+from orchestrator.github_repo import github_repo_spec_from_url
 from orchestrator.graph import (
     _aggregate_decomposed_results,
     _build_worker_request,
@@ -121,6 +122,12 @@ from orchestrator.temporal.node_wave import (
     deterministic_wave_id,
 )
 from orchestrator.temporal.queues import execution_task_queue_for_profile
+from privacy.completion import (
+    CompletionDetails,
+    build_completion_details,
+    draft_pr_url,
+    select_test_verdict,
+)
 from repositories import (
     ExecutionCapacityPermitRepository,
     ExecutionPlanRepository,
@@ -138,6 +145,29 @@ from workers.model_config import stamp_native_agent_model_execution
 logger = logging.getLogger(__name__)
 
 EXECUTION_CAPACITY_LEASE_SECONDS = 60
+
+
+def _terminal_completion_details(
+    state: OrchestratorState, phase: ProgressPhase
+) -> CompletionDetails:
+    result = state.result
+    verification = state.verification
+    review = state.review
+    return build_completion_details(
+        repo_spec=github_repo_spec_from_url(state.task.repo_url),
+        pr_url=(
+            draft_pr_url(result.delivery_metadata) if result and phase == "completed" else None
+        ),
+        files_changed=result.files_changed if result else (),
+        test_verdict=(
+            select_test_verdict(item.model_dump() for item in verification.items)
+            if verification
+            else None
+        ),
+        review_verdict=(
+            review.outcome if review and review.reviewer_kind == "independent_reviewer" else None
+        ),
+    )
 
 
 def _resolve_selected_worker(worker: Any, worker_type: str) -> Any:
@@ -914,6 +944,7 @@ class TaskExecutionActivities:
         *,
         phase: ProgressPhase,
         summary: str | None = None,
+        completion: CompletionDetails | None = None,
     ) -> None:
         """Deliver best-effort product progress from durable Temporal activities."""
         notifier = self.service.progress_notifier
@@ -934,6 +965,7 @@ class TaskExecutionActivities:
             external_thread_id=persisted.external_thread_id,
             task_text=submission.task_text,
             summary=summary,
+            completion=completion,
         )
         try:
             await notifier.notify(submission=submission, event=event)
@@ -2581,6 +2613,7 @@ class TaskExecutionActivities:
             task_id,
             phase=phase,
             summary=state.result.summary if state.result is not None else None,
+            completion=_terminal_completion_details(state, phase),
         )
 
         return {"status": "completed" if force_status == TaskStatus.COMPLETED else "failed"}

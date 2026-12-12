@@ -17,6 +17,8 @@ from orchestrator.execution import (
     TaskSubmission,
     validate_callback_url,
 )
+from privacy.completion import CompletionDetails
+from privacy.redaction import sanitize_untrusted_prose
 
 logger = logging.getLogger(__name__)
 
@@ -24,6 +26,7 @@ _TELEGRAM_CHAT_ID_PATTERN = re.compile(r"^telegram:chat:(-?\d+)$")
 _TELEGRAM_MESSAGE_LIMIT = 4096
 _TELEGRAM_STARTED_PREFIX = "Task {task_id} started.\n\n"
 _TELEGRAM_ELLIPSIS = "..."
+_TELEGRAM_COMPLETION_SUMMARY_LIMIT = 500
 _DEFAULT_OUTBOUND_TIMEOUT_SECONDS = 10.0
 
 
@@ -62,6 +65,19 @@ def _truncate_telegram_text(text: str, max_len: int) -> str:
     return text[:truncated_len] + _TELEGRAM_ELLIPSIS
 
 
+def _format_completion_details(details: CompletionDetails) -> list[str]:
+    lines = []
+    if details.pr_url:
+        lines.append(f"Draft PR: {details.pr_url}")
+    if details.test_verdict or details.review_verdict:
+        tests = details.test_verdict or "unavailable"
+        review = (details.review_verdict or "unavailable").replace("_", " ")
+        lines.append(f"Tests: {tests} · Review: {review}")
+    if details.changed_files:
+        lines.append(f"Changed files: {', '.join(details.changed_files)}")
+    return lines
+
+
 def _format_telegram_message(event: ProgressEvent) -> str:
     """Render a compact Telegram message for one lifecycle event."""
     if event.phase == "started":
@@ -84,6 +100,13 @@ def _format_telegram_message(event: ProgressEvent) -> str:
     phase_label = "completed" if event.phase == "completed" else "failed"
     prefix = f"Task {event.task_id} {phase_label}.\n\n"
     detail = event.summary or f"Task {phase_label}."
+    if event.completion is not None and (lines := _format_completion_details(event.completion)):
+        summary = sanitize_untrusted_prose(detail, max_chars=_TELEGRAM_COMPLETION_SUMMARY_LIMIT)
+        suffix = "\n" + "\n".join(lines)
+        detail = _truncate_telegram_text(
+            summary or f"Task {phase_label}.", _TELEGRAM_MESSAGE_LIMIT - len(prefix) - len(suffix)
+        )
+        return f"{prefix}{detail}{suffix}"
     truncated_detail = _truncate_telegram_text(
         detail,
         _TELEGRAM_MESSAGE_LIMIT - len(prefix),
