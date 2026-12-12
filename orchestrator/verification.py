@@ -25,6 +25,7 @@ from orchestrator.state import OrchestratorState, is_task_read_only
 from tools import ToolPermissionLevel
 from tools.numeric import coerce_positive_int_like
 from workers import Worker, WorkerRequest, WorkerResult
+from workers.base import WorkerUsageContext
 from workers.constants import DEFAULT_VERIFIER_TIMEOUT_SECONDS
 from workers.prompt import build_draft_pr_handoff_section
 from workers.review_context import pack_inspection_context
@@ -499,6 +500,7 @@ def _build_independent_verifier_request(
     budget["worker_timeout_seconds"] = timeout_seconds
 
     return WorkerRequest(
+        usage_context=WorkerUsageContext(task_id=state.task.task_id, stage="verification"),
         session_id=state.session.session_id if state.session is not None else None,
         task_id=state.task.task_id,
         repo_url=state.task.repo_url,
@@ -714,6 +716,7 @@ def _build_deterministic_verification_request(
         constraints["apply_diff_text"] = state.result.diff_text
 
     return WorkerRequest(
+        usage_context=WorkerUsageContext(task_id=state.task.task_id, stage="verification"),
         session_id=state.session.session_id if state.session is not None else None,
         task_id=state.task.task_id,
         repo_url=state.task.repo_url,

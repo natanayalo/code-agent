@@ -680,6 +680,10 @@ def _execute_native_agent_subprocess(
                     context=request.context,
                 )
                 completed = execution.completed
+                if request.observe_stdout is not None:
+                    completed.stdout = request.observe_stdout(
+                        completed.stdout or "", execution.termination_reason, completed.returncode
+                    )
                 llm_output, llm_metadata = _split_llm_output_and_metadata(completed.stdout or "")
                 set_llm_span_output(llm_output)
                 _process_llm_metadata(llm_metadata)
@@ -788,6 +792,9 @@ def _execute_native_agent_subprocess(
                 )
             return completed, execution.termination_reason
         except subprocess.TimeoutExpired as exc:
+            if request.observe_stdout is not None:
+                stdout = _normalize_stream_payload(exc.stdout)
+                exc.stdout = request.observe_stdout(stdout, "timeout", None).encode()
             should_retry, result = _handle_native_agent_timeout(
                 request,
                 exc,

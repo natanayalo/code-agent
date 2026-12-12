@@ -46,6 +46,7 @@ from workers.cli_runtime import (
     ShellSessionProtocol,
 )
 from workers.codex_event_normalizer import CodexStreamNormalizer
+from workers.codex_usage import CodexUsageObserver
 from workers.failure_taxonomy import classify_failure_kind
 from workers.model_config import (
     build_codex_model_cli_args,
@@ -475,6 +476,8 @@ class CodexCliWorkerNativeMixin:
             managed_codex=managed_home is not None,
             output_schema_path=output_schema_path,
         )
+        if managed_home is not None and "--json" not in command:
+            command.insert(-1, "--json")
         native_prompt = self._build_native_prompt(system_prompt=system_prompt, request=request)
         memory_delivery = native_memory_delivery_receipt(
             request, system_prompt=system_prompt, native_prompt=native_prompt
@@ -673,7 +676,18 @@ class CodexCliWorkerNativeMixin:
                 model_execution=sandbox_metadata.get("model_execution"),
             )
         run_request = replace(run_request, cancel_requested=cancel_token)
+        usage = None
+        if run_request.context and run_request.context.managed_codex_home is not None:
+            usage = CodexUsageObserver(
+                request,
+                model=sandbox_metadata["model"],
+                reasoning_effort=sandbox_metadata["reasoning_effort"],
+                keep_events=run_request.normalizer is not None,
+            )
+            run_request = replace(run_request, observe_stdout=usage.observe)
         native_result = run_native_agent(run_request)
+        if usage is not None and usage.attempts:
+            sandbox_metadata["usage_attempts"] = usage.attempts
 
         result = self._build_native_agent_worker_result(
             native_result=native_result,

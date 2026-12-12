@@ -23,6 +23,7 @@ from tests.integration.codex_managed_fake_gateway import MODEL, OUTPUT, save_log
 from workers import CodexCliWorker, ShellWorker, WorkerRequest
 from workers.cli_runtime import CliRuntimeSettings
 from workers.codex_exec_adapter import CodexExecCliRuntimeAdapter
+from workers.codex_usage import CodexUsageObserver
 
 
 class _OfflineExecutor(DockerNativeAgentExecutor):
@@ -74,6 +75,20 @@ def _probe_access(command: list[str], artifact_root: Path, *, read_only: bool) -
         str(artifact_root),
         *command,
     ]
+
+
+def _assert_usage(stdout: str, task_id: str) -> None:
+    usage = CodexUsageObserver(
+        WorkerRequest(task_text="Read usage", task_id=task_id),
+        model=MODEL,
+        reasoning_effort=None,
+        keep_events=False,
+    )
+    assert usage.observe(stdout, "completed", 0) == OUTPUT
+    assert usage.attempts[0]["input_tokens"] == 10
+    assert usage.attempts[0]["cached_input_tokens"] == 4
+    assert usage.attempts[0]["output_tokens"] == 5
+    assert usage.attempts[0]["cached_input_share"] == 0.4
 
 
 def _exercise(
@@ -153,6 +168,8 @@ def _exercise(
         assert ".initial" in (home / "auth.json").read_text()
     else:
         assert result.completed.returncode == 0, result.completed.stderr
+        assert run.normalizer is None
+        _assert_usage(result.completed.stdout, task_id)
         assert run.final_message_path.read_text(encoding="utf-8").strip() == OUTPUT
         assert not (repo / ".outer-sandbox-write-probe").exists()
         assert ".renewed" in (home / "auth.json").read_text()

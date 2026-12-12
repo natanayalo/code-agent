@@ -25,6 +25,7 @@ from orchestrator.verification import verification_report_for_review
 from tools import ToolPermissionLevel
 from tools.numeric import coerce_positive_int_like
 from workers import Worker, WorkerRequest, WorkerRuntimeMode
+from workers.base import WorkerUsageContext
 from workers.constants import DEFAULT_REVIEW_TIMEOUT_SECONDS
 from workers.prompt import build_draft_pr_handoff_section
 from workers.prompt_review import build_review_prompt
@@ -293,6 +294,7 @@ def _build_review_request(state: OrchestratorState) -> WorkerRequest:
         constraints.pop("granted_permission", None)
 
     return WorkerRequest(
+        usage_context=WorkerUsageContext(task_id=state.task.task_id, stage="review"),
         session_id=state.session.session_id if state.session else None,
         repo_url=state.task.repo_url,
         branch=state.task.branch,

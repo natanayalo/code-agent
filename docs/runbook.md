@@ -40,6 +40,25 @@ execution, verification, and review resolve models from their own settings.
 Code Agent uses a single-run fallback when the task can proceed without a valid
 execution plan. Explicit worker and profile overrides use deterministic routing.
 
+## Managed Codex token usage
+
+The managed Codex worker records a `codex_usage` JSON log entry for each CLI
+process result, including scouts, verification, review, and internal retries.
+Search the worker logs for `codex_usage` and the task ID. The execution worker's
+attempts also appear in the task run's `budget_usage.native_agent.usage_attempts`.
+Verification and review attempts use the same task ID in the worker logs.
+
+The record includes input, cached input, output, and the cached share of input
+when Codex reports those counters. If a failed, interrupted, or older CLI run
+provides no usage event, the entry marks usage as unavailable. The Standard
+credit estimate uses the published reference rates for Luna 6, Terra 6.1, Sol
+6.1, and Sol 6.2. It is an estimate at Standard speed and does not represent the
+subscription allowance or the amount actually charged. See the [Codex credit
+rates](https://learn.chatgpt.com/docs/pricing#token-rates).
+
+This works with `CODE_AGENT_NATIVE_EVENT_CAPTURE_ENABLED=0`. Enabling that flag
+is only needed when investigating the full native event stream.
+
 ## Provider pre-dispatch diagnostics
 
 Before a worker is launched, the orchestrator evaluates the selected concrete
