@@ -38,6 +38,8 @@ _VERIFICATION_PLACEHOLDER_PREVIEW_MAX = 3
 _DETERMINISTIC_OUTPUT_PREVIEW_MAX_CHARS = 500
 _DETERMINISTIC_SHADOW_GUARD_EXIT_CODE = 97
 _POST_WORKER_VERIFICATION_COMMANDS_CONSTRAINT = "operator_post_worker_verification_commands"
+VERIFIER_FINDINGS_REASON = "verifier_findings"
+VERIFICATION_TOOL_MISSING_REASON = "verification_tool_missing"
 _PYTHON_MODULE_SHADOW_GUARDS: Mapping[str, tuple[str, ...]] = {
     "pytest": ("pytest.py", "pytest"),
 }
@@ -56,8 +58,9 @@ Operational Philosophy:
   (tests, linting, exploration) must be non-destructive.
 
 Requirements:
-- **Mandatory Baseline**: Always verify that the "standard" tests or checks for this
-  repository are passing (e.g., pytest, npm test, lint).
+- **Baseline Evidence**: Use the supplied deterministic exit statuses as evidence for exactly
+  the listed commands. Independently check that those commands cover the requested behavior.
+  Use targeted additional checks when the objective or a concrete gap requires them.
 - **Exploratory Probing**: Use tools like `git diff`, `read_file`, and `ls` to identify
   high-risk areas. If you suspect a hidden bug, prove its existence by running a targeted
   command.
@@ -305,10 +308,10 @@ def _build_verifier_task_text(
     checks = (
         {
             key: deterministic_verification[key]
-            for key in ("commands", "status", "exit_code")
+            for key in ("commands", "status", "exit_code", "reason_code", "skip_reason_code")
             if key in deterministic_verification
         }
-        if docs_review and deterministic_verification
+        if deterministic_verification
         else None
     )
     inspection_context = pack_inspection_context(
@@ -448,6 +451,8 @@ def _build_independent_verifier_request(
 ) -> WorkerRequest:
     constraints = dict(state.task.constraints)
     constraints["read_only"] = True
+    if effort := constraints.pop("independent_verifier_codex_reasoning_effort", None):
+        constraints["codex_reasoning_effort"] = effort
     if constraints.get("granted_permission") != ToolPermissionLevel.WORKSPACE_WRITE:
         constraints.pop("granted_permission", None)
 
@@ -588,7 +593,8 @@ async def _execute_verifier_worker(
             )
 
         parsed_status, parsed_summary = _parse_verifier_result(verifier_result)
-        return parsed_status, parsed_summary, None
+        reason = VERIFIER_FINDINGS_REASON if parsed_status == "warning" else None
+        return parsed_status, parsed_summary, reason
 
     except TimeoutError as exc:
         return _handle_verifier_worker_exception(exc, worker_type, state, is_last_worker)
@@ -805,7 +811,7 @@ def _deterministic_exception_result(
         "failed",
         summary,
         _with_deterministic_command_metadata(
-            metadata,
+            {**(metadata or {}), "reason_code": "infra_verifier_unavailable"},
             commands=commands,
             status="failed",
             summary=summary,
@@ -830,6 +836,10 @@ def _deterministic_worker_failure_result(
 ) -> tuple[Literal["passed", "failed", "warning"], str, dict[str, Any] | None]:
     message = verifier_result.summary or "no summary returned"
     summary = f"Deterministic verification failed: {message}"
+    exit_code = _last_command_exit_code(verifier_result)
+    if exit_code == 127:
+        summary = "Deterministic verification could not find a required command (exit 127)."
+        metadata = {**(metadata or {}), "reason_code": VERIFICATION_TOOL_MISSING_REASON}
     logger.warning(
         "Deterministic verification commands failed",
         extra={
@@ -847,7 +857,7 @@ def _deterministic_worker_failure_result(
             summary=summary,
             stdout=_worker_stream(verifier_result.stdout),
             stderr=_worker_stream(verifier_result.stderr),
-            exit_code=_last_command_exit_code(verifier_result),
+            exit_code=exit_code,
         ),
     )
 

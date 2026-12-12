@@ -23,7 +23,10 @@ from orchestrator.state import (
     VerificationReportItem,
     is_task_read_only,
 )
-from orchestrator.verification import resolve_verification_commands
+from orchestrator.verification import (
+    VERIFICATION_TOOL_MISSING_REASON,
+    resolve_verification_commands,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -180,7 +183,8 @@ def _check_deterministic_commands(
         status=status,
         message=summary,
         reason_code=(
-            deterministic_verifier_metadata.get("skip_reason_code")
+            deterministic_verifier_metadata.get("reason_code")
+            or deterministic_verifier_metadata.get("skip_reason_code")
             if isinstance(deterministic_verifier_metadata, dict)
             else None
         ),
@@ -268,6 +272,18 @@ def _resolve_report_status_and_kind(
         return report_status, None
 
     failed_labels = {item.label for item in items if item.status == "failed"}
+    failed_commands = next(
+        (
+            item
+            for item in items
+            if item.label == "deterministic_commands" and item.status == "failed"
+        ),
+        None,
+    )
+    if failed_commands and failed_commands.reason_code == VERIFICATION_TOOL_MISSING_REASON:
+        return report_status, "tool_runtime"
+    if failed_commands and failed_commands.reason_code == "infra_verifier_unavailable":
+        return report_status, "infra_verifier_unavailable"
     if (
         "tests" in failed_labels
         or "independent_verifier" in failed_labels
@@ -299,10 +315,13 @@ def _check_worker_status(state: OrchestratorState) -> VerificationReportItem:
             status="passed",
             message="Worker reported success.",
         )
+    native = (result.budget_usage or {}).get("native_agent")
+    reason_code = native.get("reason_code") if isinstance(native, dict) else None
     return VerificationReportItem(
         label="worker_status",
         status="failed",
         message=result.summary or "Worker reported failure without summary.",
+        reason_code=reason_code if isinstance(reason_code, str) else None,
     )
 
 

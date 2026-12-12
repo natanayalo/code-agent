@@ -52,6 +52,7 @@ from workers.model_config import (
     resolve_codex_model_config,
     stamp_native_agent_model_execution,
 )
+from workers.native_agent_messages import _detect_reason_code
 from workers.native_agent_models import NativeAgentRunResult
 from workers.native_agent_runner import (
     NativeAgentRunRequest,
@@ -696,6 +697,13 @@ class CodexCliWorkerNativeMixin:
             summary=format_native_run_summary(native_result),
             final_message=native_result.final_message,
         )
+        reason_code, _ = _detect_reason_code(
+            status=native_result.status,
+            timed_out=native_result.timed_out,
+            exit_code=native_result.exit_code,
+            summary=native_result.summary,
+            stderr=native_result.stderr or "",
+        )
         return WorkerResult(
             status=native_result.status,
             summary=summary,
@@ -706,6 +714,7 @@ class CodexCliWorkerNativeMixin:
                     "duration_seconds": native_result.duration_seconds,
                     "exit_code": native_result.exit_code,
                     "timed_out": native_result.timed_out,
+                    "reason_code": reason_code,
                     "event_capture_enabled": self.native_event_capture_enabled,  # type: ignore[attr-defined]
                     **sandbox_metadata,
                 },

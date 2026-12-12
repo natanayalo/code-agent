@@ -45,6 +45,14 @@ def _detect_reason_code(
 
     detail = summary.strip().lower()
     stderr_l = stderr.lower()
+    for marker, code in (
+        ("native_agent_provider_failure:", "provider_failure_marker"),
+        ("native_agent_incomplete_result:", "incomplete_interim_status"),
+        ("native_agent_empty_result:", "empty_result"),
+        ("read_only_violation:", "read_only_violation"),
+    ):
+        if detail.startswith(marker):
+            return code, code
     if "auth method" in detail or "gemini_api_key" in stderr_l:
         return "auth_missing", "missing_auth_configuration"
     if "requires user confirmation" in detail:
