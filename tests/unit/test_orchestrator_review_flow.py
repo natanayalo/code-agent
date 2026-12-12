@@ -268,7 +268,14 @@ async def test_review_result_logs_warning_when_using_same_worker_type(caplog):
     caplog.set_level("WARNING", logger="orchestrator.review")
     state = OrchestratorState.model_validate(
         {
-            "task": {"task_text": "demo"},
+            "task": {
+                "task_text": "demo",
+                "constraints": {
+                    "codex_reasoning_effort": "medium",
+                    "independent_review_codex_reasoning_effort": "high",
+                },
+                "budget": {"independent_review_timeout_seconds": 111},
+            },
             "verification": {"status": "passed", "items": []},
             "result": {"status": "success", "summary": "done", "files_changed": ["main.py"]},
             "dispatch": {"worker_type": "codex"},
@@ -279,12 +286,25 @@ async def test_review_result_logs_warning_when_using_same_worker_type(caplog):
     mock_reviewer.run.return_value = WorkerResult(
         status="success",
         summary='{"reviewer_kind":"independent_reviewer","summary":"ok","confidence":1.0,"outcome":"no_findings","findings":[]}',
+        model_execution={
+            "provider": "codex",
+            "model": "gpt-6-luna",
+            "reasoning_effort": "high",
+            "model_source": "environment",
+            "reasoning_effort_source": "task_override",
+        },
     )
 
     res = await review_result(state, worker_factory={"codex": mock_reviewer})
 
     assert res["current_step"] == "review_result"
     assert "Independent review is using the same worker type as execution (codex)." in caplog.text
+    assert mock_reviewer.run.call_args.args[0].constraints["codex_reasoning_effort"] == "high"
+    execution = res["review"]["execution"]
+    assert execution["provider"] == "codex"
+    assert execution["model"] == "gpt-6-luna"
+    assert execution["reasoning_effort"] == "high"
+    assert execution["timeout_seconds"] == 111
 
 
 @pytest.mark.anyio

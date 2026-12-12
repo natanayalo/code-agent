@@ -81,7 +81,38 @@ async def test_run_independent_verifier_uses_native_read_only_request() -> None:
     assert request.runtime_mode == WorkerRuntimeMode.NATIVE_AGENT
     assert request.budget["worker_timeout_seconds"] == 90
     assert "read-only mode" in request.task_text.lower()
-    assert "Mandatory Baseline" in kwargs["system_prompt"]
+    assert "Baseline Evidence" in kwargs["system_prompt"]
+
+
+@pytest.mark.anyio
+async def test_verifier_receives_code_check_evidence_and_uses_its_own_effort() -> None:
+    state = _state()
+    state.task.constraints.update(
+        codex_reasoning_effort="medium", independent_verifier_codex_reasoning_effort="high"
+    )
+    worker = AsyncMock()
+    worker.run.return_value = WorkerResult(
+        status="success", summary='{"status":"warning","summary":"A case is still missing."}'
+    )
+
+    result = await verification_module.run_independent_verifier(
+        state,
+        worker_factory={"codex": worker},
+        deterministic_verification={
+            "commands": ["ruff check changed.py"],
+            "status": "passed",
+            "exit_code": 0,
+            "stdout_preview": "untrusted checker output",
+        },
+    )
+
+    request = worker.run.call_args.args[0]
+    assert '"exit_code": 0' in request.task_text
+    assert '"ruff check changed.py"' in request.task_text
+    assert "untrusted checker output" not in request.task_text
+    assert request.constraints["codex_reasoning_effort"] == "high"
+    assert state.task.constraints["codex_reasoning_effort"] == "medium"
+    assert result == ("warning", "A case is still missing.", "verifier_findings")
 
 
 @pytest.mark.anyio
@@ -139,7 +170,7 @@ async def test_run_independent_verifier_parses_fenced_json_summary() -> None:
 
     assert status == "warning"
     assert summary == "could not run full suite"
-    assert reason_code is None
+    assert reason_code == "verifier_findings"
 
 
 @pytest.mark.anyio

@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import logging
+import shlex
 from collections.abc import Awaitable, Callable
+from pathlib import Path
 from typing import Any
 
 from apps.observability import (
@@ -333,6 +335,39 @@ def _task_spec_setup_commands(state: OrchestratorState) -> list[str]:
     return [cmd.strip() for cmd in state.task_spec.setup_commands if cmd.strip()]
 
 
+def _locked_npm_setup_commands(repo: Path, verification_commands: list[str]) -> list[str]:
+    """Prepare locked npm subprojects named by explicit prefix-based checks."""
+    commands: list[str] = []
+    root = repo.resolve()
+    for command in verification_commands:
+        try:
+            tokens = shlex.split(command)
+        except ValueError:
+            continue
+        if len(tokens) < 4 or tokens[:2] != ["npm", "--prefix"] or tokens[3] not in {"run", "test"}:
+            continue
+        relative = Path(tokens[2])
+        if relative.is_absolute() or ".." in relative.parts or not relative.parts:
+            continue
+        try:
+            target = (root / relative).resolve()
+        except (OSError, RuntimeError, ValueError):
+            continue
+        lockfile = target / "package-lock.json"
+        if (
+            target == root
+            or not target.is_relative_to(root)
+            or not lockfile.is_file()
+            or lockfile.is_symlink()
+            or (target / "node_modules").exists()
+        ):
+            continue
+        setup = f"npm ci --ignore-scripts --prefix {shlex.quote(f'./{relative.as_posix()}')}"
+        if setup not in commands:
+            commands.append(setup)
+    return commands
+
+
 def _can_reuse_initialized_environment(state: OrchestratorState, repo_path: Any) -> bool:
     return (
         not _check_env_marker_missing(repo_path)
@@ -388,17 +423,18 @@ async def _run_init_environment(
         "allow_non_reproducible_install", False
     )
 
+    checks = state.task_spec.verification_commands if state.task_spec and not setup_commands else []
+    npm_setup = _locked_npm_setup_commands(repo_path, checks)
     if _can_reuse_initialized_environment(state, repo_path):
-        return {"current_step": "init_environment", "result": None}
-
-    error_msg = None
-
-    if not setup_commands:
+        if not npm_setup:
+            return {"current_step": "init_environment", "result": None}
+    elif not setup_commands:
         heuristic_cmd, error_msg = _determine_setup_command(repo_path, allow_non_reproducible)
         if error_msg:
             return _init_fail(state, error_msg)
         if heuristic_cmd:
             setup_commands.append(heuristic_cmd)
+    setup_commands.extend(npm_setup)
 
     result = None
     setup_command = " && ".join(setup_commands) if setup_commands else None

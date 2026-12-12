@@ -515,6 +515,27 @@ def test_codex_cli_worker_native_generic_error_handling(tmp_path: Path) -> None:
         assert result.next_action_hint == "inspect_worker_configuration"
 
 
+def test_codex_retains_native_failure_code_alongside_final_message(tmp_path: Path) -> None:
+    workspace, worker = _setup_native_worker(tmp_path)
+    native_result = NativeAgentRunResult(
+        status="error",
+        summary="NATIVE_AGENT_INCOMPLETE_RESULT: only an interim status",
+        final_message="Findings from the repository.",
+        command="codex",
+        exit_code=0,
+        duration_seconds=1,
+        timed_out=False,
+    )
+    result = worker._build_native_agent_worker_result(
+        native_result=native_result,
+        sandbox_metadata={},
+        runtime_mode=WorkerRuntimeMode.NATIVE_AGENT,
+        workspace=workspace,
+    )
+    assert result.summary == "Findings from the repository."
+    assert result.budget_usage["native_agent"]["reason_code"] == "incomplete_interim_status"
+
+
 def test_codex_cli_worker_native_pre_execution_cancellation(tmp_path: Path) -> None:
     workspace, worker = _setup_native_worker(tmp_path)
     with patch("workers.codex_cli_worker_native.run_native_agent") as run_native:

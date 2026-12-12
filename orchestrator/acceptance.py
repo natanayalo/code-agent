@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from db.enums import TimelineEventType
 from orchestrator.state import OrchestratorState, VerificationReport
-from orchestrator.verification import resolve_verification_commands
+from orchestrator.verification import VERIFIER_FINDINGS_REASON, resolve_verification_commands
 from workers.base import FailureKind, WorkerResult
 
 
@@ -29,6 +29,11 @@ def verification_rejection(state: OrchestratorState) -> tuple[FailureKind, str] 
     for label in sorted(required):
         item = items.get(label)
         if item is None or item.status != "passed":
+            if item and item.reason_code == VERIFIER_FINDINGS_REASON:
+                return (
+                    "incomplete_delivery",
+                    "Independent verification reported unresolved findings.",
+                )
             kind: FailureKind = (
                 "test_regression"
                 if item and item.status == "failed"
