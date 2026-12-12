@@ -93,6 +93,35 @@ def test_resolve_codex_model_config_precedence() -> None:
     assert cfg_task.requested_reasoning_effort == "xhigh"
 
 
+@pytest.mark.parametrize("blank_value", ["", " \t\n"])
+def test_resolve_codex_model_config_ignores_blank_values(blank_value: str) -> None:
+    from workers.model_config import CODEX_MODEL_ENV_VAR, CODEX_REASONING_EFFORT_ENV_VAR
+
+    profile = {"model": blank_value, "reasoning_effort": blank_value}
+    env = {
+        CODEX_MODEL_ENV_VAR: blank_value,
+        CODEX_REASONING_EFFORT_ENV_VAR: blank_value,
+    }
+
+    config = resolve_codex_model_config(
+        task_constraints={
+            "codex_model": blank_value,
+            "codex_reasoning_effort": blank_value,
+        },
+        manifest_worker=profile,
+        adapter_model=blank_value,
+        adapter_reasoning_effort=blank_value,
+        env=env,
+    )
+
+    assert config.model == DEFAULT_CODEX_MODEL
+    assert config.reasoning_effort == DEFAULT_CODEX_REASONING_EFFORT
+    assert config.model_source == "provider_default"
+    assert config.reasoning_effort_source == "provider_default"
+    assert config.requested_model is None
+    assert config.requested_reasoning_effort is None
+
+
 def test_resolve_codex_model_config_independent_provenance() -> None:
     config = resolve_codex_model_config(
         task_constraints={"reasoning_effort": "low"},
@@ -115,6 +144,18 @@ def test_build_codex_model_cli_args() -> None:
         "-c",
         f'model_reasoning_effort="{DEFAULT_CODEX_REASONING_EFFORT}"',
     ]
+
+
+def test_build_codex_model_cli_args_omits_missing_reasoning_effort() -> None:
+    from dataclasses import replace
+
+    config = replace(
+        resolve_codex_model_config(),
+        reasoning_effort=None,
+        reasoning_effort_source=None,
+    )
+
+    assert build_codex_model_cli_args(config) == ["--model", DEFAULT_CODEX_MODEL]
 
 
 def test_resolve_antigravity_model_config_provider_defaults() -> None:
@@ -374,8 +415,11 @@ def test_resolve_codex_model_execution_precedence() -> None:
     # Task constraints override all else
     metadata = resolve_codex_model_execution(
         task_constraints={"codex_model": "gpt-5.1-custom", "codex_reasoning_effort": "low"},
-        worker_profile={"model": "gpt-4o"},
-        env={"CODE_AGENT_CODEX_MODEL": "gpt-5.6"},
+        worker_profile={"model": "gpt-4o", "reasoning_effort": "high"},
+        env={
+            "CODE_AGENT_CODEX_MODEL": "gpt-5.6",
+            "CODE_AGENT_CODEX_REASONING_EFFORT": "medium",
+        },
     )
     assert metadata.provider == "codex"
     assert metadata.model == "gpt-5.1-custom"
