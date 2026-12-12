@@ -93,6 +93,40 @@ def test_resolve_codex_model_config_precedence() -> None:
     assert cfg_task.requested_reasoning_effort == "xhigh"
 
 
+@pytest.mark.parametrize("blank", ["", "   "])
+def test_resolve_codex_model_config_blank_environment_values(blank: str) -> None:
+    config = resolve_codex_model_config(
+        env={
+            "CODE_AGENT_CODEX_MODEL": blank,
+            "CODE_AGENT_CODEX_REASONING_EFFORT": blank,
+        }
+    )
+
+    assert config.model == DEFAULT_CODEX_MODEL
+    assert config.model_source == "provider_default"
+    assert config.reasoning_effort == DEFAULT_CODEX_REASONING_EFFORT
+    assert config.reasoning_effort_source == "provider_default"
+
+
+@pytest.mark.parametrize("blank", ["", "   "])
+def test_resolve_codex_model_config_blank_task_values_fall_through(blank: str) -> None:
+    config = resolve_codex_model_config(
+        task_constraints={"codex_model": blank, "codex_reasoning_effort": blank},
+        manifest_worker={"model": "gpt-5.3", "reasoning_effort": "medium"},
+        env={
+            "CODE_AGENT_CODEX_MODEL": "gpt-5.5",
+            "CODE_AGENT_CODEX_REASONING_EFFORT": "low",
+        },
+    )
+
+    assert config.model == "gpt-5.3"
+    assert config.model_source == "worker_profile"
+    assert config.reasoning_effort == "medium"
+    assert config.reasoning_effort_source == "worker_profile"
+    assert config.requested_model is None
+    assert config.requested_reasoning_effort is None
+
+
 def test_resolve_codex_model_config_independent_provenance() -> None:
     config = resolve_codex_model_config(
         task_constraints={"reasoning_effort": "low"},
@@ -115,6 +149,12 @@ def test_build_codex_model_cli_args() -> None:
         "-c",
         f'model_reasoning_effort="{DEFAULT_CODEX_REASONING_EFFORT}"',
     ]
+
+
+def test_build_codex_model_cli_args_omits_reasoning_effort() -> None:
+    config = resolve_codex_model_config(default_reasoning_effort="")
+
+    assert build_codex_model_cli_args(config) == ["--model", DEFAULT_CODEX_MODEL]
 
 
 def test_resolve_antigravity_model_config_provider_defaults() -> None:
