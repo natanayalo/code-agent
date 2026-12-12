@@ -73,25 +73,26 @@ async def test_pilot_note_with_review_in_scope_runs_once() -> None:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("error", ["timeout", "invalid_plan", "invalid_schema"])
+@pytest.mark.parametrize("error", ["timeout", "invalid_plan", "invalid_schema", "long_node_id"])
 async def test_planner_failure_falls_back_to_a_single_run(error: str) -> None:
+    patch_id = "a" * 256 if error == "long_node_id" else "1"
     worker = _planner(
         _proposal(
             "split",
             steps=[
                 {
-                    "step_id": "1",
+                    "step_id": patch_id,
                     "title": "Patch",
                     "expected_outcome": "Change",
                     "kind": "implement",
-                    "depends_on": ["2"],
+                    "depends_on": ["2"] if error == "invalid_plan" else [],
                 },
                 {
                     "step_id": "2",
                     "title": "Check",
                     "expected_outcome": "Checked",
                     "kind": "verify",
-                    "depends_on": ["1"],
+                    "depends_on": [patch_id],
                 },
             ],
         )
@@ -105,7 +106,7 @@ async def test_planner_failure_falls_back_to_a_single_run(error: str) -> None:
     assert _planning(response) == {
         "shape": "single",
         "source": "fallback",
-        "fallback_reason": "invalid_plan" if error == "invalid_schema" else error,
+        "fallback_reason": "timeout" if error == "timeout" else "invalid_plan",
     }
 
 

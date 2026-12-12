@@ -19,6 +19,7 @@ _STEP_ROLES: dict[str, AggregationRole] = {
     "implement": "mutation",
     "verify": "validation",
 }
+_NODE_ID_LIMIT = 255  # execution_plan_nodes.node_id
 
 
 def _validate_split(
@@ -44,9 +45,10 @@ def _validate_split(
         outcome = step.expected_outcome.strip()
         dependencies = set(step.depends_on)
         if (
-            not step_id
+            not 1 <= len(step_id) <= _NODE_ID_LIMIT
             or not title
             or not outcome
+            or any("\x00" in value for value in (step_id, title, outcome))
             or step_id in seen
             or not dependencies <= seen
             or len(dependencies) != len(step.depends_on)
@@ -96,7 +98,12 @@ def resolve_execution_plan(
         question = (suggestion.question or "").strip()
         if suggestion.shape == "single" and not suggestion.steps and not question:
             return spec, None, {"shape": "single", "source": "model"}
-        if suggestion.shape == "clarify" and question and not suggestion.steps:
+        if (
+            suggestion.shape == "clarify"
+            and question
+            and "\x00" not in question
+            and not suggestion.steps
+        ):
             spec = spec.model_copy(
                 update={
                     "requires_clarification": True,
