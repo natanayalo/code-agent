@@ -85,10 +85,13 @@ async def test_run_independent_verifier_uses_native_read_only_request() -> None:
 
 
 @pytest.mark.anyio
-async def test_verifier_receives_code_check_evidence_and_uses_its_own_effort() -> None:
+async def test_verifier_receives_code_check_evidence_and_uses_its_own_model_settings() -> None:
     state = _state()
     state.task.constraints.update(
-        codex_reasoning_effort="medium", independent_verifier_codex_reasoning_effort="high"
+        codex_model="gpt-6.2-sol",
+        codex_reasoning_effort="medium",
+        independent_verifier_codex_model="gpt-6-luna",
+        independent_verifier_codex_reasoning_effort="high",
     )
     state.task.constraints["operator_post_worker_verification_commands"] = [
         "private fixture command"
@@ -116,7 +119,9 @@ async def test_verifier_receives_code_check_evidence_and_uses_its_own_effort() -
     assert "private fixture command" not in request.task_text
     assert "operator_post_worker_verification_commands" not in request.constraints
     assert "Suggested Verification Commands" not in request.task_text
+    assert request.constraints["codex_model"] == "gpt-6-luna"
     assert request.constraints["codex_reasoning_effort"] == "high"
+    assert state.task.constraints["codex_model"] == "gpt-6.2-sol"
     assert state.task.constraints["codex_reasoning_effort"] == "medium"
     assert result == ("warning", "A case is still missing.", "verifier_findings")
 

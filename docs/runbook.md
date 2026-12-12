@@ -204,8 +204,9 @@ Current lifecycle boundaries:
   the recorded command list and shell exit status. The worker image includes
   Ruff. An explicit `npm --prefix dashboard run test:run` check prepares the
   locked dashboard dependencies during setup. For paired Codex trials,
-  `independent_verifier_codex_reasoning_effort` and
-  `independent_review_codex_reasoning_effort` hold quality-stage effort steady.
+  `independent_verifier_codex_model`, `independent_verifier_codex_reasoning_effort`, and
+  `independent_review_codex_reasoning_effort` hold the verifier model and quality-stage
+  efforts steady.
   The independent review artifact records its effective model and elapsed time.
 - verifier and independent-review repair requests run through a bounded
   retained-workspace completion loop using the selected worker and normal
