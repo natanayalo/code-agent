@@ -44,6 +44,27 @@ async def test_suggest_task_spec_and_route_parses_unified_payload() -> None:
 
 
 @pytest.mark.anyio
+async def test_codex_planner_settings_do_not_apply_to_other_planners() -> None:
+    worker = _StaticWorker(WorkerResult(status="success", summary='{"suggested_worker":"codex"}'))
+    brain = RuleBasedOrchestratorBrain(
+        planner_worker=worker,
+        codex_planner_constraints={
+            "codex_model": "gpt-6.2-sol",
+            "codex_reasoning_effort": "medium",
+        },
+    )
+    state = _state()
+    state.task.constraints = {"gemini_reasoning_effort": "high"}
+    await brain.suggest_task_spec_and_route(
+        state=state,
+        task_spec=TaskSpec(goal="Route this task"),
+        available_workers=frozenset({"codex", "antigravity"}),
+        available_profiles=None,
+    )
+    assert worker.requests[0].constraints == {"gemini_reasoning_effort": "high", "read_only": True}
+
+
+@pytest.mark.anyio
 async def test_suggest_task_spec_and_route_coerces_retired_worker_names() -> None:
     worker = _StaticWorker(
         WorkerResult(
