@@ -400,4 +400,53 @@ describe('TaskCard', () => {
       expect(screen.getByText('CI: passed')).toBeInTheDocument();
     });
   });
+
+  describe('Phase 4 Scannability', () => {
+    it('renders elapsed time for terminal tasks and hides redundant run status', () => {
+      const completedTask: TaskSummarySnapshot = {
+        ...mockTask,
+        status: TaskStatus.COMPLETED,
+        latest_run_status: 'success',
+        created_at: '2026-06-18T12:00:00.000Z',
+        updated_at: '2026-06-18T12:00:45.000Z',
+      };
+      const { container } = render(<TaskCard task={completedTask} />);
+
+      expect(screen.getByText(/45s/)).toBeInTheDocument();
+      expect(screen.getByText('Replay')).toBeInTheDocument();
+      expect(container.querySelector('.run-status')).toBeNull();
+    });
+
+    it('renders relative time for active tasks in minutes/hours/days', () => {
+      const tenMinutesAgo = new Date(Date.now() - 10 * 60 * 1000).toISOString();
+      const { rerender } = render(
+        <TaskCard task={{ ...mockTask, created_at: tenMinutesAgo }} />
+      );
+      expect(screen.getByText(/10m ago/)).toBeInTheDocument();
+
+      const twoHoursAgo = new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString();
+      rerender(<TaskCard task={{ ...mockTask, created_at: twoHoursAgo }} />);
+      expect(screen.getByText(/2h ago/)).toBeInTheDocument();
+
+      const twoDaysAgo = new Date(Date.now() - 2 * 24 * 60 * 60 * 1000).toISOString();
+      rerender(<TaskCard task={{ ...mockTask, created_at: twoDaysAgo }} />);
+      expect(screen.getByText(/2d ago/)).toBeInTheDocument();
+    });
+
+    it('applies pr-merged and pr-open pill styling based on PR state', () => {
+      const mergedTask: TaskSummarySnapshot = {
+        ...mockTask,
+        delivery_metadata: { pr_number: 77, pr_draft: false, pr_state: 'merged' },
+      };
+      const { container, rerender } = render(<TaskCard task={mergedTask} />);
+      expect(container.querySelector('.pr-badge')).toHaveClass('pr-merged');
+
+      const openTask: TaskSummarySnapshot = {
+        ...mockTask,
+        delivery_metadata: { pr_number: 78, pr_draft: false, pr_state: 'open' },
+      };
+      rerender(<TaskCard task={openTask} />);
+      expect(container.querySelector('.pr-badge')).toHaveClass('pr-open');
+    });
+  });
 });

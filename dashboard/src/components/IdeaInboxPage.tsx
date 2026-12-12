@@ -1,6 +1,14 @@
 import { useMemo, useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { CheckCircle, Lightbulb, Sparkles, XCircle } from 'lucide-react';
+import {
+  CheckCircle,
+  ChevronDown,
+  ChevronUp,
+  FolderGit2,
+  Lightbulb,
+  Sparkles,
+  XCircle,
+} from 'lucide-react';
 import { api } from '../services/api';
 import {
   FrictionReportMetadata,
@@ -102,6 +110,34 @@ function formatDate(value: string | null | undefined): string {
   return Number.isNaN(date.getTime())
     ? 'N/A'
     : date.toLocaleString('en-US', { timeZone: 'UTC', timeZoneName: 'short' });
+}
+
+function resolveProposalRepo(proposal: ProposalSnapshot): { label: string; raw: string } | null {
+  const meta = proposal.metadata_payload;
+  const scout = asRecord(meta?.scout_proposal);
+  const candidates = [
+    meta?.repo_url,
+    meta?.target_repo,
+    meta?.repo_key,
+    scout?.repo_url,
+    scout?.target_repo,
+    scout?.repo_key,
+  ];
+  const raw = candidates.find((val): val is string => typeof val === 'string' && val.trim().length > 0)?.trim();
+  if (!raw) {
+    return null;
+  }
+  try {
+    const parsed = new URL(raw);
+    const parts = parsed.pathname.split('/').filter(Boolean);
+    const repo = parts.length > 0 ? parts[parts.length - 1].replace(/\.git$/i, '') : raw;
+    return { label: repo || raw, raw };
+  } catch {
+    const normalized = raw.replace(/[:/]+$/, '');
+    const parts = normalized.split(/[/:]/).filter(Boolean);
+    const repo = parts.length > 0 ? parts[parts.length - 1].replace(/\.git$/i, '') : raw;
+    return { label: repo || raw, raw };
+  }
 }
 
 function getProposalType(proposal: ProposalSnapshot): ProposalType {
@@ -411,10 +447,9 @@ function ProposalTypeBadge({ proposal }: { proposal: ProposalSnapshot }) {
 
 function ReflectionProposalDetails({ proposal }: { proposal: ProposalSnapshot }) {
   const suggestion = getImprovementSuggestion(proposal);
-  const frictionReport = getFrictionReport(proposal);
   const scoring = getScoring(proposal);
 
-  if (!suggestion && !frictionReport && !scoring) {
+  if (!suggestion && !scoring?.rationale) {
     return null;
   }
 
@@ -451,10 +486,18 @@ function ReflectionProposalDetails({ proposal }: { proposal: ProposalSnapshot })
       {scoring?.rationale ? (
         <p className="proposal-scoring-rationale">{scoring.rationale}</p>
       ) : null}
+    </div>
+  );
+}
 
+function ReflectionProposalExpandedDetails({ proposal }: { proposal: ProposalSnapshot }) {
+  const frictionReport = getFrictionReport(proposal);
+
+  return (
+    <>
       {frictionReport ? (
-        <details className="proposal-details-panel">
-          <summary>Friction evidence</summary>
+        <div className="proposal-expanded-section">
+          <strong>Friction evidence:</strong>
           <dl className="proposal-evidence-grid">
             <div>
               <dt>Source</dt>
@@ -481,9 +524,15 @@ function ReflectionProposalDetails({ proposal }: { proposal: ProposalSnapshot })
               </div>
             ) : null}
           </dl>
-        </details>
+        </div>
       ) : null}
-    </div>
+      {proposal.content ? (
+        <div className="metadata-section">
+          <strong>Details:</strong>
+          <div className="proposal-text-block">{proposal.content}</div>
+        </div>
+      ) : null}
+    </>
   );
 }
 
@@ -531,7 +580,7 @@ function ScoutProposalPreview({
   );
 }
 
-function ScoutProposalDetails({
+function ScoutProposalExpandedDetails({
   proposal,
   scoutDisplay,
 }: {
@@ -541,26 +590,12 @@ function ScoutProposalDetails({
   const filesChanged = proposal.metadata_payload?.files_changed;
   const diffText = proposal.metadata_payload?.diff_text;
 
-  const hasFilesChanged = Array.isArray(filesChanged) ? filesChanged.length > 0 : filesChanged != null;
-  const hasDiffText = typeof diffText === 'string' ? diffText.trim().length > 0 : diffText != null;
   const hasRawSummary = scoutDisplay.isLegacy && scoutDisplay.rawSummary !== scoutDisplay.summary;
   const hasEvidence = scoutDisplay.evidence.length > 0;
   const hasImplementationSlice = Boolean(scoutDisplay.implementationSlice);
 
-  if (
-    !proposal.content &&
-    !hasFilesChanged &&
-    !hasDiffText &&
-    !hasRawSummary &&
-    !hasEvidence &&
-    !hasImplementationSlice
-  ) {
-    return null;
-  }
-
   return (
-    <details className="proposal-details-panel">
-      <summary>Scout evidence</summary>
+    <>
       {hasRawSummary ? (
         <div className="metadata-section">
           <strong>Scout Output:</strong>
@@ -605,7 +640,126 @@ function ScoutProposalDetails({
           <pre className="json-viewer">{renderMetadataValue(diffText)}</pre>
         </div>
       ) : null}
-    </details>
+    </>
+  );
+}
+
+function ProposalCard({
+  proposal,
+  isBusy,
+  onAccept,
+  onReject,
+}: {
+  proposal: ProposalSnapshot;
+  isBusy: boolean;
+  onAccept: (proposal: ProposalSnapshot) => void;
+  onReject: (proposal: ProposalSnapshot) => void;
+}) {
+  const [isDetailsOpen, setIsDetailsOpen] = useState(false);
+  const proposalType = getProposalType(proposal);
+  const scoutDisplay = proposalType === ProposalType.SCOUT ? getScoutDisplay(proposal) : null;
+  const targetRepo = resolveProposalRepo(proposal);
+  const acceptLabel = proposalType === ProposalType.REFLECTION
+    ? 'Approve Improvement'
+    : 'Accept Idea';
+
+  const hasScoutDetails = Boolean(
+    scoutDisplay &&
+      (proposal.content ||
+        (Array.isArray(proposal.metadata_payload?.files_changed)
+          ? proposal.metadata_payload.files_changed.length > 0
+          : proposal.metadata_payload?.files_changed != null) ||
+        (typeof proposal.metadata_payload?.diff_text === 'string'
+          ? proposal.metadata_payload.diff_text.trim().length > 0
+          : proposal.metadata_payload?.diff_text != null) ||
+        (scoutDisplay.isLegacy && scoutDisplay.rawSummary !== scoutDisplay.summary) ||
+        scoutDisplay.evidence.length > 0 ||
+        Boolean(scoutDisplay.implementationSlice)),
+  );
+  const hasReflectionDetails = Boolean(
+    proposalType === ProposalType.REFLECTION &&
+      (getFrictionReport(proposal) || proposal.content),
+  );
+  const hasDetails = hasScoutDetails || hasReflectionDetails;
+  const detailsId = `proposal-details-${proposal.proposal_id}`;
+
+  return (
+    <article className={`memory-card proposal-card proposal-card-${proposalType}`}>
+      <div className="proposal-card-header">
+        <div className="proposal-title-group">
+          <div className="proposal-meta-row">
+            <ProposalTypeBadge proposal={proposal} />
+            {targetRepo ? (
+              <span className="proposal-repo-badge" title={targetRepo.raw}>
+                <FolderGit2 size={12} />
+                {targetRepo.label}
+              </span>
+            ) : null}
+            <span className="proposal-created-at">{formatDate(proposal.created_at)}</span>
+          </div>
+          <h3 className="memory-key">{scoutDisplay?.title || proposal.title}</h3>
+        </div>
+      </div>
+
+      <div className="memory-content proposal-card-content">
+        <ProposalSummary
+          proposal={proposal}
+          proposalType={proposalType}
+          scoutDisplay={scoutDisplay || undefined}
+        />
+        {proposalType === ProposalType.REFLECTION ? (
+          <ReflectionProposalDetails proposal={proposal} />
+        ) : scoutDisplay ? (
+          <ScoutProposalPreview proposal={proposal} scoutDisplay={scoutDisplay} />
+        ) : null}
+
+        {hasDetails ? (
+          <div className="proposal-details-panel">
+            <button
+              type="button"
+              className="proposal-details-toggle"
+              aria-expanded={isDetailsOpen}
+              aria-controls={detailsId}
+              onClick={() => setIsDetailsOpen((prev) => !prev)}
+            >
+              <span>Details</span>
+              {isDetailsOpen ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
+            </button>
+            {isDetailsOpen ? (
+              <div id={detailsId} className="proposal-details-content">
+                {proposalType === ProposalType.REFLECTION ? (
+                  <ReflectionProposalExpandedDetails proposal={proposal} />
+                ) : scoutDisplay ? (
+                  <ScoutProposalExpandedDetails
+                    proposal={proposal}
+                    scoutDisplay={scoutDisplay}
+                  />
+                ) : null}
+              </div>
+            ) : null}
+          </div>
+        ) : null}
+      </div>
+
+      <div className="memory-footer proposal-actions">
+        <button
+          type="button"
+          className="button button-success"
+          onClick={() => onAccept(proposal)}
+          disabled={isBusy}
+        >
+          <CheckCircle size={16} /> {acceptLabel}
+        </button>
+        <button
+          type="button"
+          className="button button-danger"
+          onClick={() => onReject(proposal)}
+          disabled={isBusy}
+        >
+          <XCircle size={16} /> Reject
+        </button>
+      </div>
+    </article>
   );
 }
 
@@ -733,77 +887,15 @@ export function IdeaInboxPage() {
             </div>
           ) : (
             <div className="card-grid proposals-grid">
-              {filteredProposals.map((proposal) => {
-                const proposalType = getProposalType(proposal);
-                const scoutDisplay = proposalType === ProposalType.SCOUT
-                  ? getScoutDisplay(proposal)
-                  : null;
-                const acceptLabel = proposalType === ProposalType.REFLECTION
-                  ? 'Approve Improvement'
-                  : 'Accept Idea';
-
-                return (
-                  <article
-                    key={proposal.proposal_id}
-                    className={`memory-card proposal-card proposal-card-${proposalType}`}
-                  >
-                    <div className="proposal-card-header">
-                      <div className="proposal-title-group">
-                        <div className="proposal-meta-row">
-                          <ProposalTypeBadge proposal={proposal} />
-                          <span className="proposal-created-at">
-                            {formatDate(proposal.created_at)}
-                          </span>
-                        </div>
-                        <h3 className="memory-key">{scoutDisplay?.title || proposal.title}</h3>
-                      </div>
-                    </div>
-
-                    <div className="memory-content proposal-card-content">
-                      <ProposalSummary
-                        proposal={proposal}
-                        proposalType={proposalType}
-                        scoutDisplay={scoutDisplay || undefined}
-                      />
-                      {proposalType === ProposalType.REFLECTION ? (
-                        <ReflectionProposalDetails proposal={proposal} />
-                      ) : (
-                        <>
-                          {scoutDisplay ? (
-                            <ScoutProposalPreview
-                              proposal={proposal}
-                              scoutDisplay={scoutDisplay}
-                            />
-                          ) : null}
-                          {scoutDisplay ? (
-                            <ScoutProposalDetails
-                              proposal={proposal}
-                              scoutDisplay={scoutDisplay}
-                            />
-                          ) : null}
-                        </>
-                      )}
-                    </div>
-
-                    <div className="memory-footer proposal-actions">
-                      <button
-                        className="button button-success"
-                        onClick={() => handleAccept(proposal)}
-                        disabled={acceptMutation.isPending || rejectMutation.isPending}
-                      >
-                        <CheckCircle size={16} /> {acceptLabel}
-                      </button>
-                      <button
-                        className="button button-danger"
-                        onClick={() => handleReject(proposal)}
-                        disabled={acceptMutation.isPending || rejectMutation.isPending}
-                      >
-                        <XCircle size={16} /> Reject
-                      </button>
-                    </div>
-                  </article>
-                );
-              })}
+              {filteredProposals.map((proposal) => (
+                <ProposalCard
+                  key={proposal.proposal_id}
+                  proposal={proposal}
+                  isBusy={acceptMutation.isPending || rejectMutation.isPending}
+                  onAccept={handleAccept}
+                  onReject={handleReject}
+                />
+              ))}
             </div>
           )}
         </div>

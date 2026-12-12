@@ -55,6 +55,9 @@ export interface ImprovementScoringMetadata {
 }
 
 export interface ProposalMetadataPayload extends Record<string, unknown> {
+  repo_url?: string | null;
+  repo_key?: string | null;
+  target_repo?: string | null;
   improvement_suggestion?: unknown;
   friction_report?: unknown;
   scoring?: unknown;
