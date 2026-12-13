@@ -165,12 +165,9 @@ def _cleanup_repair_handoff_constraints(constraints: Mapping[str, Any]) -> dict[
 def _build_review_request(state: OrchestratorState) -> WorkerRequest:
     constraints = dict(state.task.constraints)
     constraints["read_only"] = False
-<<<<<<< HEAD
+    constraints["codex_stage"] = "review"
     if effort := constraints.pop("independent_review_codex_reasoning_effort", None):
         constraints["codex_reasoning_effort"] = effort
-=======
-    constraints["codex_stage"] = "review"
->>>>>>> a3c7819b (feat(orchestrator): add per-stage Codex routing, budget wait exclusion, and scout prompt tuning)
     if constraints.get("granted_permission") != ToolPermissionLevel.WORKSPACE_WRITE:
         constraints.pop("granted_permission", None)
 
@@ -203,17 +200,13 @@ async def _execute_independent_reviewer(
     state: OrchestratorState,
     timeout_seconds: int,
 ) -> ReviewResult | None:
-<<<<<<< HEAD
     started = time.monotonic()
-=======
     if worker_type == "codex" and review_request.model_execution is None:
         model_exec = resolve_worker_model_execution(
             "codex", task_constraints=review_request.constraints, stage="review"
         )
         if model_exec is not None:
             review_request = review_request.model_copy(update={"model_execution": model_exec})
-
->>>>>>> a3c7819b (feat(orchestrator): add per-stage Codex routing, budget wait exclusion, and scout prompt tuning)
     try:
         with start_optional_span(
             tracer_name="orchestrator.review",
