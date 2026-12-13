@@ -145,6 +145,8 @@ completed-task ledger; keep completed work here instead.
 
 ### Changed
 
+- Record managed Codex token and cache usage ([#512](https://github.com/natanayalo/code-agent/pull/512))
+
 - Make pilot verification reproducible and retain stage evidence ([#517](https://github.com/natanayalo/code-agent/pull/517))
 
 - Keep the documentation pilot on a clean path to Draft PR delivery ([#507](https://github.com/natanayalo/code-agent/pull/507))
