@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 import httpx
+import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
@@ -50,6 +51,7 @@ from orchestrator.state import MemoryContext
 from sandbox.workspace import WorkspaceCleanupPolicy, WorkspaceHandle, WorkspaceManager
 from scripts.e2e.run_m29_mutation_wave import _save_run_results
 from tests.unit.test_m29_mutation_fixture_and_verifier import REFERENCE_SOLUTIONS
+from tests.unit.test_m29_mutation_publication import _prepare_20_case_bundle
 
 
 def _make_valid_smoke_result() -> ExtractorStageSmokeResult:
@@ -271,7 +273,7 @@ def _assert_publication_flow(
         bundle_dir=bundle_dir,
         db_url=db_url,
         output_dir=output_dir,
-        now=as_of + timedelta(seconds=1),
+        now=datetime.now(UTC),
     )
     assert len(artifacts.written_files) == 9
     assert (output_dir / "m29_provider_reliability_mutation_manifest.json").exists()
@@ -338,7 +340,7 @@ def test_live_adapters_e2e_stack_with_watchdog(tmp_path: Path) -> None:
     )
     evaluator = ReadOnlyExternalEvaluator(reviewer_client=reviewer)
     verifier_sha = compute_verifier_source_sha256()
-    as_of = completed_at + timedelta(minutes=5)
+    as_of = completed_at
 
     runner = M29MutationRunner(
         suite=suite,
@@ -363,6 +365,40 @@ def test_live_adapters_e2e_stack_with_watchdog(tmp_path: Path) -> None:
 
     _assert_publication_flow(bundle_dir, db_url, fixture_dir, suite, verifier_sha, as_of, result)
     _assert_watchdog_sweep(ws_root, watchdog, mgr, policy)
+
+
+def test_publication_after_six_minutes_accepts_only_pre_cutoff_terminals(tmp_path: Path) -> None:
+    db_path = tmp_path / "test_publication.db"
+    db_url = f"sqlite:///{db_path}"
+    engine = create_engine(db_url)
+    Base.metadata.create_all(engine)
+    as_of = datetime(2026, 10, 20, 12, 0, 0, tzinfo=UTC)
+
+    with Session(engine) as session:
+        bundle_dir, raw_entries, _sanitized_cases = _prepare_20_case_bundle(
+            tmp_path, session, as_of
+        )
+
+    output_dir = tmp_path / "published"
+    artifacts = reconcile_and_publish_mutation_wave(
+        bundle_dir=bundle_dir,
+        db_url=db_url,
+        output_dir=output_dir,
+        now=as_of + timedelta(minutes=6),
+    )
+    assert len(artifacts.written_files) == 9
+
+    raw_entries[0]["terminal_snapshot"]["terminal_timestamp"] = (
+        as_of + timedelta(seconds=1)
+    ).isoformat()
+    (bundle_dir / "raw_entries.json").write_text(json.dumps(raw_entries), encoding="utf-8")
+    with pytest.raises(ValueError, match="is after frozen cutoff"):
+        reconcile_and_publish_mutation_wave(
+            bundle_dir=bundle_dir,
+            db_url=db_url,
+            output_dir=tmp_path / "rejected",
+            now=as_of + timedelta(minutes=6),
+        )
 
 
 def test_cli_preflight_error_handling_and_stale_baseline_cleanup(
