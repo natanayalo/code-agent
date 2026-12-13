@@ -8,6 +8,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from orchestrator.nodes.provisioning import (
+    _locked_npm_setup_commands,
     build_init_environment_node,
     build_provision_workspace_node,
 )
@@ -17,6 +18,21 @@ from workers.cli_runtime import (
     CliRuntimeStep,
     _looks_read_only_command,
 )
+
+
+def test_locked_npm_setup_uses_only_explicit_workspace_prefix(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    dashboard = repo / "dashboard"
+    dashboard.mkdir(parents=True)
+    (dashboard / "package-lock.json").touch()
+    (tmp_path / "package-lock.json").touch()
+    command = "npm --prefix dashboard test -- --run"
+    checks = [command, command, "npm --prefix .. test", "npm --prefix missing test", "npm test"]
+    assert _locked_npm_setup_commands(repo, checks) == [
+        "npm ci --ignore-scripts --prefix ./dashboard"
+    ]
+    (dashboard / "node_modules").mkdir()
+    assert _locked_npm_setup_commands(repo, checks) == []
 
 
 class _ScriptedAdapter:

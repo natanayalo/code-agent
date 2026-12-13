@@ -158,6 +158,36 @@ def test_read_only_required_command_failure_retains_test_failure_kind():
     assert updates["verification"]["failure_kind"] == "test_regression"
 
 
+def test_verifier_findings_remain_blocking_without_an_infrastructure_failure():
+    from orchestrator.nodes.verification_result import verify_result
+
+    state = state_for("summary")
+    updates = verify_result(
+        state,
+        enable_independent_verifier=True,
+        independent_verifier_outcome=("warning", "One acceptance criterion is missing."),
+        independent_verifier_reason_code="verifier_findings",
+    )
+    state = OrchestratorState.model_validate({**state.model_dump(), **updates})
+    assert task_acceptance_rejection(state)[0] == "incomplete_delivery"
+
+
+def test_missing_deterministic_tool_is_distinct_from_a_test_regression():
+    from orchestrator.nodes.verification_result import verify_result
+
+    state = state_for("summary")
+    state.task_spec.verification_commands = ["ruff check"]
+    updates = verify_result(
+        state,
+        deterministic_verifier_outcome=("failed", "Required command missing"),
+        deterministic_verifier_metadata={
+            "exit_code": 127,
+            "reason_code": "verification_tool_missing",
+        },
+    )
+    assert updates["verification"]["failure_kind"] == "tool_runtime"
+
+
 def test_delivery_failure_without_worker_result_preserves_failure_kind():
     from orchestrator.nodes.delivery import _delivery_failure_response
 

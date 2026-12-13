@@ -704,6 +704,22 @@ def test_deterministic_worker_failure_result():
     assert "pytest failed" in summary
 
 
+def test_deterministic_exit_127_preserves_missing_tool_evidence():
+    verifier_result = WorkerResult(
+        status="failure", commands_run=[WorkerCommand(command="ruff check", exit_code=127)]
+    )
+    status, summary, meta = _deterministic_worker_failure_result(
+        verifier_result,
+        OrchestratorState(task={"task_text": "txt"}),
+        metadata=None,
+        commands=["ruff check"],
+    )
+    assert status == "failed"
+    assert "required command" in summary
+    assert meta["exit_code"] == 127
+    assert meta["reason_code"] == "verification_tool_missing"
+
+
 # ---------------------------------------------------------------------------
 # _last_command_exit_code / _worker_stream
 # ---------------------------------------------------------------------------

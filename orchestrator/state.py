@@ -35,6 +35,7 @@ SUPPORTED_WORKER_TYPES: tuple[WorkerType, ...] = WORKER_SUPPORTED_TYPES
 MemoryCategory = Literal["personal", "project"]
 VerificationFailureKind = Literal[
     "test_regression",
+    "tool_runtime",
     "scope_mismatch",
     "incomplete_delivery",
     "infra_verifier_unavailable",

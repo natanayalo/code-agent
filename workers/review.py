@@ -52,6 +52,16 @@ class SuppressedReviewFinding(ReviewModel):
     reasons: list[str] = Field(min_length=1)
 
 
+class ReviewExecution(ReviewModel):
+    """Observed configuration and runtime of the independent reviewer."""
+
+    provider: str
+    model: str | None = None
+    reasoning_effort: str | None = None
+    duration_seconds: float
+    timeout_seconds: int
+
+
 class ReviewResult(ReviewModel):
     """Shared structured review payload used across review stages."""
 
@@ -61,6 +71,7 @@ class ReviewResult(ReviewModel):
     outcome: Literal["no_findings", "findings"]
     findings: list[ReviewFinding] = Field(default_factory=list)
     suppressed_findings: list[SuppressedReviewFinding] = Field(default_factory=list)
+    execution: ReviewExecution | None = None
 
     @model_validator(mode="after")
     def _validate_outcome_consistency(self) -> ReviewResult:

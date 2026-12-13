@@ -7,6 +7,7 @@ from sandbox.workspace import WorkspaceCleanupPolicy, WorkspaceHandle
 from workers.base import WorkerRequest, WorkerRuntimeMode
 from workers.cli_runtime_types import CliRuntimeSettings
 from workers.codex_cli_worker_native import CodexCliWorkerNativeMixin
+from workers.native_agent_runner import NativeAgentRunResult
 
 
 def test_codex_native_prepare_request_secret_refs(monkeypatch, tmp_path):
@@ -114,3 +115,34 @@ def test_codex_native_prepare_request_secret_refs(monkeypatch, tmp_path):
     )
     assert result is not None
     assert load_calls == [True]
+
+
+def test_codex_retains_native_failure_code_alongside_final_message(tmp_path) -> None:
+    class FakeCodexWorker(CodexCliWorkerNativeMixin):
+        native_event_capture_enabled = False
+
+    workspace = WorkspaceHandle(
+        workspace_path=tmp_path / "ws",
+        repo_path=tmp_path / "repo",
+        workspace_id="123",
+        task_id="abc",
+        repo_url="https://github.com/foo/bar",
+        cleanup_policy=WorkspaceCleanupPolicy(),
+    )
+    native_result = NativeAgentRunResult(
+        status="error",
+        summary="NATIVE_AGENT_INCOMPLETE_RESULT: only an interim status",
+        final_message="Findings from the repository.",
+        command="codex",
+        exit_code=0,
+        duration_seconds=1,
+        timed_out=False,
+    )
+    result = FakeCodexWorker()._build_native_agent_worker_result(
+        native_result=native_result,
+        sandbox_metadata={},
+        runtime_mode=WorkerRuntimeMode.NATIVE_AGENT,
+        workspace=workspace,
+    )
+    assert result.summary == "Findings from the repository."
+    assert result.budget_usage["native_agent"]["reason_code"] == "incomplete_interim_status"

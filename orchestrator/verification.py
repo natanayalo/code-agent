@@ -38,6 +38,8 @@ _VERIFICATION_PLACEHOLDER_PREVIEW_MAX = 3
 _DETERMINISTIC_OUTPUT_PREVIEW_MAX_CHARS = 500
 _DETERMINISTIC_SHADOW_GUARD_EXIT_CODE = 97
 _POST_WORKER_VERIFICATION_COMMANDS_CONSTRAINT = "operator_post_worker_verification_commands"
+VERIFIER_FINDINGS_REASON = "verifier_findings"
+VERIFICATION_TOOL_MISSING_REASON = "verification_tool_missing"
 _PYTHON_MODULE_SHADOW_GUARDS: Mapping[str, tuple[str, ...]] = {
     "pytest": ("pytest.py", "pytest"),
 }
@@ -56,8 +58,10 @@ Operational Philosophy:
   (tests, linting, exploration) must be non-destructive.
 
 Requirements:
-- **Mandatory Baseline**: Always verify that the "standard" tests or checks for this
-  repository are passing (e.g., pytest, npm test, lint).
+- **Baseline Evidence**: Use the supplied deterministic exit statuses as evidence for exactly
+  the listed commands. Independently check that those commands cover the requested behavior.
+  Treat the completed evidence as authoritative for those checks. Use additional commands for
+  concrete gaps, and report the results of any additional commands separately.
 - **Exploratory Probing**: Use tools like `git diff`, `read_file`, and `ls` to identify
   high-risk areas. If you suspect a hidden bug, prove its existence by running a targeted
   command.
@@ -153,7 +157,9 @@ def _normalize_verification_commands(raw: object) -> list[str]:
     return normalized_commands
 
 
-def resolve_verification_commands(state: OrchestratorState) -> list[str]:
+def resolve_verification_commands(
+    state: OrchestratorState, *, include_operator_commands: bool = True
+) -> list[str]:
     """Resolve worker-visible checks plus operator-only post-worker checks."""
     if state.task_spec is not None:
         commands = _normalize_verification_commands(state.task_spec.verification_commands)
@@ -163,6 +169,8 @@ def resolve_verification_commands(state: OrchestratorState) -> list[str]:
         commands = _normalize_verification_commands(
             state.task.constraints.get("verification_commands")
         )
+    if not include_operator_commands:
+        return commands
     post_worker_commands = _normalize_verification_commands(
         state.task.constraints.get(_POST_WORKER_VERIFICATION_COMMANDS_CONSTRAINT)
     )
@@ -302,20 +310,17 @@ def _build_verifier_task_text(
     prompt = _independent_verifier_prompt(state)
     result = state.result
     docs_review = prompt == _DOCUMENTATION_VERIFIER_PROMPT
-    checks = (
-        {
-            key: deterministic_verification[key]
-            for key in ("commands", "status", "exit_code")
-            if key in deterministic_verification
-        }
-        if docs_review and deterministic_verification
-        else None
+    checks = _inspection_check_evidence(state, deterministic_verification)
+    commands = (
+        None
+        if checks and checks.get("status") == "passed"
+        else resolve_verification_commands(state, include_operator_commands=False)
     )
     inspection_context = pack_inspection_context(
         task_text=state.normalized_task_text or state.task.task_text,
         worker_summary=(result.summary or "") if result is not None else "",
         files_changed=result.files_changed if result is not None else [],
-        inspection_commands=resolve_verification_commands(state),
+        inspection_commands=commands,
         diff_text=result.diff_text if docs_review and result is not None else None,
         verifier_report=checks,
     )
@@ -329,6 +334,40 @@ def _build_verifier_task_text(
         "Return JSON only in the required schema.",
     ]
     return "\n".join(lines)
+
+
+def _inspection_check_evidence(
+    state: OrchestratorState, deterministic: Mapping[str, Any] | None
+) -> dict[str, Any] | None:
+    """Limit the model-facing evidence to public check commands and their status."""
+    if not deterministic:
+        return None
+    commands = _normalize_verification_commands(deterministic.get("commands"))
+    operator_commands = set(
+        _normalize_verification_commands(
+            state.task.constraints.get(_POST_WORKER_VERIFICATION_COMMANDS_CONSTRAINT)
+        )
+    )
+    visible = [command for command in commands if command not in operator_commands]
+    if commands != visible and (not visible or deterministic.get("status") != "passed"):
+        return None
+    evidence = {
+        key: deterministic[key]
+        for key in ("status", "exit_code", "reason_code", "skip_reason_code")
+        if key in deterministic
+    }
+    return {**evidence, "commands": visible}
+
+
+def verification_report_for_review(state: OrchestratorState) -> dict[str, Any] | None:
+    """Project recorded check evidence for the independent review prompt."""
+    if state.verification is None:
+        return None
+    report = state.verification.model_dump()
+    report["deterministic_verification"] = _inspection_check_evidence(
+        state, state.verification.deterministic_verification
+    )
+    return report
 
 
 def _get_verifier_workers(
@@ -448,6 +487,11 @@ def _build_independent_verifier_request(
 ) -> WorkerRequest:
     constraints = dict(state.task.constraints)
     constraints["read_only"] = True
+    constraints.pop(_POST_WORKER_VERIFICATION_COMMANDS_CONSTRAINT, None)
+    if model := constraints.pop("independent_verifier_codex_model", None):
+        constraints["codex_model"] = model
+    if effort := constraints.pop("independent_verifier_codex_reasoning_effort", None):
+        constraints["codex_reasoning_effort"] = effort
     if constraints.get("granted_permission") != ToolPermissionLevel.WORKSPACE_WRITE:
         constraints.pop("granted_permission", None)
 
@@ -576,6 +620,17 @@ async def _execute_verifier_worker(
                 timeout=timeout_seconds + _INDEPENDENT_VERIFIER_TIMEOUT_GRACE_SECONDS,
             )
 
+            if model := verifier_result.model_execution:
+                logger.info(
+                    "Independent verifier execution task=%s provider=%s model=%s "
+                    "effort=%s timeout_s=%s",
+                    state.task.task_id,
+                    model.provider,
+                    model.model,
+                    model.reasoning_effort,
+                    timeout_seconds,
+                )
+
             if verifier_result.stdout:
                 set_current_span_attribute(NATIVE_AGENT_STDOUT_ATTRIBUTE, verifier_result.stdout)
             if verifier_result.stderr:
@@ -588,7 +643,8 @@ async def _execute_verifier_worker(
             )
 
         parsed_status, parsed_summary = _parse_verifier_result(verifier_result)
-        return parsed_status, parsed_summary, None
+        reason = VERIFIER_FINDINGS_REASON if parsed_status == "warning" else None
+        return parsed_status, parsed_summary, reason
 
     except TimeoutError as exc:
         return _handle_verifier_worker_exception(exc, worker_type, state, is_last_worker)
@@ -805,7 +861,7 @@ def _deterministic_exception_result(
         "failed",
         summary,
         _with_deterministic_command_metadata(
-            metadata,
+            {**(metadata or {}), "reason_code": "infra_verifier_unavailable"},
             commands=commands,
             status="failed",
             summary=summary,
@@ -830,6 +886,10 @@ def _deterministic_worker_failure_result(
 ) -> tuple[Literal["passed", "failed", "warning"], str, dict[str, Any] | None]:
     message = verifier_result.summary or "no summary returned"
     summary = f"Deterministic verification failed: {message}"
+    exit_code = _last_command_exit_code(verifier_result)
+    if exit_code == 127:
+        summary = "Deterministic verification could not find a required command (exit 127)."
+        metadata = {**(metadata or {}), "reason_code": VERIFICATION_TOOL_MISSING_REASON}
     logger.warning(
         "Deterministic verification commands failed",
         extra={
@@ -847,7 +907,7 @@ def _deterministic_worker_failure_result(
             summary=summary,
             stdout=_worker_stream(verifier_result.stdout),
             stderr=_worker_stream(verifier_result.stderr),
-            exit_code=_last_command_exit_code(verifier_result),
+            exit_code=exit_code,
         ),
     )
 

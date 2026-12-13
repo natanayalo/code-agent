@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
@@ -20,13 +21,14 @@ from apps.observability import (
 from orchestrator.hierarchical_budget import resolve_effective_review_repair_budget
 from orchestrator.review_completion import manual_review_handoff_update
 from orchestrator.state import OrchestratorState, is_task_read_only
+from orchestrator.verification import verification_report_for_review
 from tools import ToolPermissionLevel
 from tools.numeric import coerce_positive_int_like
 from workers import Worker, WorkerRequest, WorkerRuntimeMode
 from workers.constants import DEFAULT_REVIEW_TIMEOUT_SECONDS
 from workers.prompt import build_draft_pr_handoff_section
 from workers.prompt_review import build_review_prompt
-from workers.review import ReviewFinding, ReviewResult, SuppressedReviewFinding
+from workers.review import ReviewExecution, ReviewFinding, ReviewResult, SuppressedReviewFinding
 from workers.review_context import pack_reviewer_context
 from workers.self_review import parse_review_result
 
@@ -285,6 +287,8 @@ def _cleanup_repair_handoff_constraints(constraints: Mapping[str, Any]) -> dict[
 def _build_review_request(state: OrchestratorState) -> WorkerRequest:
     constraints = dict(state.task.constraints)
     constraints["read_only"] = False
+    if effort := constraints.pop("independent_review_codex_reasoning_effort", None):
+        constraints["codex_reasoning_effort"] = effort
     if constraints.get("granted_permission") != ToolPermissionLevel.WORKSPACE_WRITE:
         constraints.pop("granted_permission", None)
 
@@ -316,6 +320,7 @@ async def _execute_independent_reviewer(
     state: OrchestratorState,
     timeout_seconds: int,
 ) -> ReviewResult | None:
+    started = time.monotonic()
     try:
         with start_optional_span(
             tracer_name="orchestrator.review",
@@ -359,7 +364,15 @@ async def _execute_independent_reviewer(
                     extra={"task_id": state.task.task_id},
                 )
             return None
-        return parsed_review
+        model = review_run_result.model_execution
+        execution = ReviewExecution(
+            provider=worker_type,
+            model=model.model if model else None,
+            reasoning_effort=model.reasoning_effort if model else None,
+            duration_seconds=round(time.monotonic() - started, 3),
+            timeout_seconds=timeout_seconds,
+        )
+        return parsed_review.model_copy(update={"execution": execution})
 
     except TimeoutError:
         logger.warning("Independent review pass timed out and was skipped.")
@@ -493,7 +506,7 @@ def _build_review_prompt_for_state(state: OrchestratorState) -> str:
         # T-065: Omit diff_text to encourage tool-based exploration as per user feedback.
         diff_text=None,
         commands_run=state.result.commands_run,  # type: ignore[union-attr]
-        verifier_report=state.verification.model_dump() if state.verification else None,
+        verifier_report=verification_report_for_review(state),
         session_state=_session_state_for_review_context(state),
     )
 
@@ -525,7 +538,6 @@ async def review_result(
         logger.warning("No suitable reviewer worker found, skipping independent review.")
         return {"current_step": "review_result"}
 
-    # 4. Run the review pass with fallback
     review_request = _build_review_request(state)
     timeout_seconds = _resolve_review_timeout_seconds(state)
 
@@ -555,7 +567,6 @@ async def review_result(
                     continue
                 return {"current_step": "review_result"}
 
-            # 5. Process findings
             if parsed_review.reviewer_kind != "independent_reviewer":
                 parsed_review = parsed_review.model_copy(
                     update={"reviewer_kind": "independent_reviewer"}

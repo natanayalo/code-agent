@@ -25,6 +25,8 @@ _REVIEW_ROLE_SECTION = "\n".join(
         "the changes and their impact before finalizing your review.",
         "Prefer precision over recall and skip style-only or speculative comments.",
         "Do not propose broad rewrites when a focused finding is sufficient.",
+        "Use the deterministic verification report as evidence for the commands it records.",
+        "Report new checks and gaps separately from already completed checks.",
     ]
 )
 _REVIEW_SCHEMA_PAYLOAD = {
