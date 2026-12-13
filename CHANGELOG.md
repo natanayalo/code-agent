@@ -141,6 +141,8 @@ completed-task ledger; keep completed work here instead.
 
 ### Changed
 
+- Keep the documentation pilot on a clean path to Draft PR delivery ([#507](https://github.com/natanayalo/code-agent/pull/507))
+
 - Run managed Codex read-only shell commands in Docker ([#506](https://github.com/natanayalo/code-agent/pull/506))
 
 - Fix final response capture for managed read-only Codex scouts ([#504](https://github.com/natanayalo/code-agent/pull/504))
