@@ -141,6 +141,8 @@ completed-task ledger; keep completed work here instead.
 
 ### Changed
 
+- Make pilot verification reproducible and retain stage evidence ([#517](https://github.com/natanayalo/code-agent/pull/517))
+
 - Keep the documentation pilot on a clean path to Draft PR delivery ([#507](https://github.com/natanayalo/code-agent/pull/507))
 
 - Run managed Codex read-only shell commands in Docker ([#506](https://github.com/natanayalo/code-agent/pull/506))
