@@ -1,12 +1,8 @@
 """Background scheduler for CI polling and repair tasks."""
 
 import asyncio
-import json
 import logging
 import os
-import re
-import shutil
-import subprocess
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -14,6 +10,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 from sqlalchemy.orm.attributes import flag_modified
 
+from apps.api.ci_polling_github import fetch_failed_job_logs_rest, fetch_pr_checks_rest
 from apps.api.config import SystemConfig
 from db.enums import WorkerRunStatus
 from db.models import WorkerRun
@@ -49,8 +46,6 @@ class CIPollingScheduler:
         if not self.config.ci_polling_enabled:
             logger.info("CIPollingScheduler is disabled via config.")
             return
-        if shutil.which("gh") is None:
-            logger.warning("CIPollingScheduler enabled but gh CLI was not found on PATH.")
         if not (os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")):
             logger.warning("CIPollingScheduler enabled but GH_TOKEN/GITHUB_TOKEN is not set.")
         if self.session_factory is None:
@@ -193,42 +188,12 @@ class CIPollingScheduler:
     def _get_pr_checks(
         self, branch_name: str, repo_spec: str, run_id: str, env: dict[str, str]
     ) -> list[Any] | None:
-        cmd = [
-            "gh",
-            "pr",
-            "checks",
-            branch_name,
-            "-R",
-            repo_spec,
-            "--json",
-            "name,state,link",
-        ]
-        try:
-            proc = subprocess.run(
-                cmd,
-                env=env,
-                capture_output=True,
-                text=True,
-                timeout=30,
-                stdin=subprocess.DEVNULL,
-            )
-            if proc.returncode != 0:
-                logger.debug(f"Failed to check PR checks for {branch_name}: {proc.stderr.strip()}")
-                if (
-                    "no open pull requests" in proc.stderr.lower()
-                    or "no pull requests found" in proc.stderr.lower()
-                ):
-                    self._update_run_ci_metadata(run_id, "not_found", [])
-                return None
-            checks = json.loads(proc.stdout)
-        except Exception as e:
-            logger.debug(f"Error checking PR: {e}")
+        token = env.get("GH_TOKEN") or env.get("GITHUB_TOKEN")
+        if not token:
             return None
-
-        if not isinstance(checks, list):
-            logger.debug(f"Unexpected response format from gh pr checks: {type(checks)}")
-            return None
-
+        checks, not_found = fetch_pr_checks_rest(repo_spec, branch_name, token)
+        if not_found:
+            self._update_run_ci_metadata(run_id, "not_found", [])
         return checks
 
     def _poll_ci_run(self, run_info: dict[str, Any]) -> None:
@@ -489,74 +454,9 @@ class CIPollingScheduler:
         check: dict[str, Any],
         env: dict[str, str],
     ) -> str | None:
-        link = check.get("link") or ""
-        run_id = None
-        match = re.search(r"/runs/(\d+)", link)
-        if match:
-            run_id = match.group(1)
-        else:
-            cmd = [
-                "gh",
-                "run",
-                "list",
-                "--commit",
-                head_sha,
-                "-R",
-                repo_spec,
-                "--json",
-                "databaseId,workflowName,status,conclusion",
-            ]
-            try:
-                proc = subprocess.run(
-                    cmd,
-                    env=env,
-                    capture_output=True,
-                    text=True,
-                    timeout=30,
-                    stdin=subprocess.DEVNULL,
-                )
-                if proc.returncode == 0:
-                    runs = json.loads(proc.stdout)
-                    if isinstance(runs, list):
-                        for r in runs:
-                            if (
-                                isinstance(r, dict)
-                                and r.get("conclusion") == "failure"
-                                and r.get("workflowName") == check.get("name")
-                            ):
-                                run_id = str(r.get("databaseId"))
-                                break
-                        if not run_id:
-                            for r in runs:
-                                if isinstance(r, dict) and r.get("conclusion") == "failure":
-                                    run_id = str(r.get("databaseId"))
-                                    break
-            except (subprocess.SubprocessError, json.JSONDecodeError, OSError) as e:
-                logger.debug(f"Failed to list runs: {e}")
-
-        if not run_id:
+        token = env.get("GH_TOKEN") or env.get("GITHUB_TOKEN")
+        if not token:
             return None
-
-        cmd_log = ["gh", "run", "view", run_id, "--log-failed", "-R", repo_spec]
-        try:
-            proc = subprocess.run(
-                cmd_log,
-                env=env,
-                capture_output=True,
-                text=True,
-                errors="replace",
-                timeout=30,
-                stdin=subprocess.DEVNULL,
-            )
-            if proc.returncode == 0:
-                log_data = proc.stdout
-                limit = self.config.ci_polling_log_limit_bytes
-                if limit <= 0:
-                    return ""
-                if len(log_data) > limit:
-                    return log_data[-limit:]
-                return log_data
-        except (subprocess.SubprocessError, OSError) as e:
-            logger.debug(f"Failed to view run log: {e}")
-
-        return None
+        return fetch_failed_job_logs_rest(
+            repo_spec, head_sha, check, token, self.config.ci_polling_log_limit_bytes
+        )

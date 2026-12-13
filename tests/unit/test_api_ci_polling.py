@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import json
-import subprocess
 from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -69,7 +67,6 @@ def test_ci_polling_scheduler_start_stop(monkeypatch):
 
     # In async loop
     async def run_test():
-        monkeypatch.setattr("shutil.which", lambda cmd: "/usr/local/bin/gh")
         monkeypatch.setenv("GH_TOKEN", "dummy_token")  # gitleaks:allow
 
         scheduler_enabled.start()
@@ -146,23 +143,19 @@ def test_get_pr_checks():
     config = SystemConfig(default_image="img", workspace_root="/tmp", ci_polling_enabled=True)
     scheduler = CIPollingScheduler(task_service, config)
 
-    with patch("subprocess.run") as mock_run:
-        # Success
-        mock_run.return_value = subprocess.CompletedProcess(
-            args=[],
-            returncode=0,
-            stdout=json.dumps([{"name": "test", "state": "SUCCESS", "link": "http://link"}]),
-        )
-        checks = scheduler._get_pr_checks("branch-1", "org/repo", "r1", {})
-        assert len(checks) == 1
-
-        # Error - not found
-        mock_run.return_value = subprocess.CompletedProcess(
-            args=[], returncode=1, stderr="no pull requests found"
-        )
-        with patch.object(scheduler, "_update_run_ci_metadata") as mock_update:
-            assert scheduler._get_pr_checks("branch-1", "org/repo", "r1", {}) is None
-            mock_update.assert_called_once_with("r1", "not_found", [])
+    with patch(
+        "apps.api.ci_polling.fetch_pr_checks_rest", return_value=([{"name": "test"}], False)
+    ):
+        assert scheduler._get_pr_checks("branch-1", "org/repo", "r1", {"GH_TOKEN": "token"}) == [
+            {"name": "test"}
+        ]
+    with patch("apps.api.ci_polling.fetch_pr_checks_rest", return_value=(None, True)):
+        with patch.object(scheduler, "_update_run_ci_metadata") as update:
+            assert (
+                scheduler._get_pr_checks("branch-1", "org/repo", "r1", {"GITHUB_TOKEN": "token"})
+                is None
+            )
+            update.assert_called_once_with("r1", "not_found", [])
 
 
 def test_poll_run():
@@ -309,28 +302,12 @@ def test_fetch_logs():
         ci_polling_log_limit_bytes=100,
     )
     scheduler = CIPollingScheduler(task_service, config)
-
-    with patch("subprocess.run") as mock_run:
-        # Match URL run ID
-        mock_run.return_value = subprocess.CompletedProcess(args=[], returncode=0, stdout="A" * 150)
+    with patch("apps.api.ci_polling.fetch_failed_job_logs_rest", return_value="A" * 100) as fetch:
         logs = scheduler._fetch_logs(
-            "org/repo", "sha123", {"link": "https://github.com/org/repo/actions/runs/999"}, {}
+            "org/repo", "sha123", {"link": "/job/999"}, {"GH_TOKEN": "token"}
         )
-        assert len(logs) == 100
-
-        # No URL match, list runs
-        mock_run.side_effect = [
-            subprocess.CompletedProcess(
-                args=[],
-                returncode=0,
-                stdout=json.dumps(
-                    [{"databaseId": 888, "workflowName": "test", "conclusion": "failure"}]
-                ),
-            ),
-            subprocess.CompletedProcess(args=[], returncode=0, stdout="Build failed logs"),
-        ]
-        logs2 = scheduler._fetch_logs("org/repo", "sha123", {"name": "test"}, {})
-        assert logs2 == "Build failed logs"
+    assert len(logs) == 100
+    fetch.assert_called_once_with("org/repo", "sha123", {"link": "/job/999"}, "token", 100)
 
 
 def test_ci_polling_start_already_running(monkeypatch):
@@ -347,7 +324,6 @@ def test_ci_polling_start_no_gh_cli(monkeypatch):
     task_service.session_factory = MagicMock()
     config = SystemConfig(default_image="img", workspace_root="/tmp", ci_polling_enabled=True)
     scheduler = CIPollingScheduler(task_service, config)
-    monkeypatch.setattr("shutil.which", lambda cmd: None)
     monkeypatch.delenv("GH_TOKEN", raising=False)
     monkeypatch.delenv("GITHUB_TOKEN", raising=False)
 
@@ -580,10 +556,10 @@ def test_fetch_logs_limit_zero_or_negative():
         ci_polling_log_limit_bytes=0,
     )
     scheduler = CIPollingScheduler(task_service, config)
-    with patch("subprocess.run") as mock_run:
-        mock_run.return_value = subprocess.CompletedProcess(args=[], returncode=0, stdout="logs")
-        res = scheduler._fetch_logs("org/repo", "sha", {"link": "/runs/123"}, {})
+    with patch("apps.api.ci_polling.fetch_failed_job_logs_rest", return_value="") as fetch:
+        res = scheduler._fetch_logs("org/repo", "sha", {"link": "/runs/123"}, {"GH_TOKEN": "token"})
         assert res == ""
+        assert fetch.call_args.args[-1] == 0
 
 
 def test_submit_repair_task_no_running_event_loop(monkeypatch):
@@ -685,11 +661,8 @@ def test_get_pr_checks_no_pull_requests(monkeypatch):
     scheduler = CIPollingScheduler(task_service, config)
     monkeypatch.setattr(scheduler, "_update_run_ci_metadata", MagicMock())
 
-    with patch("subprocess.run") as mock_run:
-        mock_run.return_value = subprocess.CompletedProcess(
-            args=[], returncode=1, stderr="no open pull requests found for branch main"
-        )
-        res = scheduler._get_pr_checks("main", "org/repo", "run1", {})
+    with patch("apps.api.ci_polling.fetch_pr_checks_rest", return_value=(None, True)):
+        res = scheduler._get_pr_checks("main", "org/repo", "run1", {"GH_TOKEN": "token"})
         assert res is None
         scheduler._update_run_ci_metadata.assert_called_once_with("run1", "not_found", [])
 
@@ -704,20 +677,6 @@ def test_fetch_logs_fallback_workflow():
     )
     scheduler = CIPollingScheduler(task_service, config)
 
-    with patch("subprocess.run") as mock_run:
-        # First list runs returns workflows that don't match name, but fallback finds failed run
-        mock_run.side_effect = [
-            subprocess.CompletedProcess(
-                args=[],
-                returncode=0,
-                stdout=json.dumps(
-                    [
-                        {"databaseId": 111, "workflowName": "other", "conclusion": "success"},
-                        {"databaseId": 222, "workflowName": "diff", "conclusion": "failure"},
-                    ]
-                ),
-            ),
-            subprocess.CompletedProcess(args=[], returncode=0, stdout="A" * 100),
-        ]
-        logs = scheduler._fetch_logs("org/repo", "sha123", {"name": "test"}, {})
+    with patch("apps.api.ci_polling.fetch_failed_job_logs_rest", return_value="A" * 50):
+        logs = scheduler._fetch_logs("org/repo", "sha123", {"name": "test"}, {"GH_TOKEN": "token"})
         assert len(logs) == 50

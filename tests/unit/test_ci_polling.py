@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
@@ -21,31 +21,25 @@ def _config() -> SystemConfig:
     )
 
 
-def test_fetch_logs_caps_failed_log_output(monkeypatch) -> None:
+def test_fetch_logs_caps_failed_log_output(monkeypatch: pytest.MonkeyPatch) -> None:
     """Fetched logs should be capped before repair-task parsing."""
     scheduler = CIPollingScheduler(
         task_service=SimpleNamespace(session_factory=None),
         config=_config(),
     )
-    seen_commands: list[list[str]] = []
-
-    def fake_run(command, **_kwargs):  # noqa: ANN001, ANN202
-        seen_commands.append(command)
-        return SimpleNamespace(returncode=0, stdout="0123456789abcdef")
-
-    monkeypatch.setattr("apps.api.ci_polling.subprocess.run", fake_run)
+    opener = MagicMock()
+    opener.open.return_value.__enter__.return_value.read.return_value = b"0123456789abcdef"
+    monkeypatch.setattr("apps.api.ci_polling_github.build_opener", lambda *_args: opener)
 
     logs = scheduler._fetch_logs(  # noqa: SLF001
         "natanayalo/code-agent",
         "abc123",
-        {"name": "tests", "link": "https://github.com/r/actions/runs/123"},
-        {},
+        {"name": "tests", "link": "https://github.com/r/actions/job/123"},
+        {"GH_TOKEN": "synthetic-token"},
     )
 
     assert logs == "6789abcdef"
-    assert seen_commands == [
-        ["gh", "run", "view", "123", "--log-failed", "-R", "natanayalo/code-agent"]
-    ]
+    opener.open.assert_called_once()
 
 
 def test_submit_repair_task_uses_idempotency_key_and_repair_link(monkeypatch) -> None:
