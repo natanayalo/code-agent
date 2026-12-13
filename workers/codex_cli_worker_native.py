@@ -59,6 +59,7 @@ from workers.native_agent_runner import (
     NativeAgentRunRequest,
     run_native_agent,
 )
+from workers.post_run_lint import run_native_post_run_lint
 from workers.prompt import build_effective_system_prompt
 from workers.prompt_memory import native_memory_delivery_receipt
 from workers.review import ReviewResult
@@ -722,12 +723,21 @@ class CodexCliWorkerNativeMixin:
         native_result = run_native_agent(run_request)
         if usage is not None and usage.attempts:
             sandbox_metadata["usage_attempts"] = usage.attempts
+        post_run_lint_format = self._apply_native_post_run_lint(
+            request=request,
+            workspace=workspace,
+            run_request=run_request,
+            native_result=native_result,
+            timeout_seconds=runtime_settings.command_timeout_seconds,
+            cancel_token=cancel_token,
+        )
 
         result = self._build_native_agent_worker_result(
             native_result=native_result,
             sandbox_metadata=sandbox_metadata,
             runtime_mode=runtime_mode,
             workspace=workspace,
+            post_run_lint_format=post_run_lint_format,
         )
         if cancel_token and cancel_token():
             result.status = "error"
@@ -738,6 +748,40 @@ class CodexCliWorkerNativeMixin:
         set_span_status_from_outcome(result.status, result.summary)
         return result
 
+    def _apply_native_post_run_lint(
+        self,
+        *,
+        request: WorkerRequest,
+        workspace: WorkspaceHandle,
+        run_request: NativeAgentRunRequest,
+        native_result: NativeAgentRunResult,
+        timeout_seconds: int,
+        cancel_token: Callable[[], bool] | None,
+    ) -> dict[str, Any] | None:
+        sandbox_adapter = getattr(self, "sandbox_adapter", None)
+        if (
+            run_request.read_only_workspace
+            or native_result.status != "success"
+            or not native_result.files_changed
+            or (cancel_token and cancel_token())
+            or request.constraints.get("enable_post_run_lint_format", True) is False
+            or sandbox_adapter is None
+        ):
+            return None
+        files, lint_result, artifacts, refreshed_diff = run_native_post_run_lint(
+            sandbox_adapter=sandbox_adapter,
+            workspace=workspace,
+            files_changed=native_result.files_changed,
+            timeout_seconds=timeout_seconds,
+            fallback_command_template=request.constraints.get("post_run_lint_format_command"),
+            scratch_namespace=request.scratch_namespace,
+        )
+        native_result.files_changed = files
+        native_result.artifacts.extend(artifacts)
+        if refreshed_diff is not None:
+            native_result.diff_text = refreshed_diff
+        return lint_result
+
     def _build_native_agent_worker_result(
         self,
         *,
@@ -745,6 +789,7 @@ class CodexCliWorkerNativeMixin:
         sandbox_metadata: dict[str, Any],
         runtime_mode: WorkerRuntimeMode,
         workspace: WorkspaceHandle,
+        post_run_lint_format: dict[str, Any] | None = None,
     ) -> WorkerResult:
         summary = build_failure_summary(
             summary=format_native_run_summary(native_result),
@@ -771,6 +816,11 @@ class CodexCliWorkerNativeMixin:
                     "event_capture_enabled": self.native_event_capture_enabled,  # type: ignore[attr-defined]
                     **sandbox_metadata,
                 },
+                **(
+                    {"post_run_lint_format": post_run_lint_format}
+                    if post_run_lint_format is not None
+                    else {}
+                ),
             },
             commands_run=[
                 WorkerCommand(
@@ -778,6 +828,11 @@ class CodexCliWorkerNativeMixin:
                     exit_code=native_result.exit_code,
                     duration_seconds=native_result.duration_seconds,
                 )
+            ]
+            + [
+                WorkerCommand.model_validate(command)
+                for command in (post_run_lint_format or {}).get("commands", [])
+                if isinstance(command, dict)
             ],
             files_changed=native_result.files_changed,
             artifacts=[*_workspace_artifacts(workspace), *native_result.artifacts],
