@@ -7,6 +7,66 @@ from tests.unit.orchestrator_review_support import *  # noqa: F403
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("constraints", "repair_expected"),
+    [
+        ({}, True),
+        ({"independent_review_enable_repair_handoff": False}, False),
+        (
+            {
+                "independent_review_max_repair_passes": 1,
+                "independent_review_repair_passes_used": 1,
+            },
+            False,
+        ),
+    ],
+    ids=("medium-repairs-by-default", "medium-repair-disabled", "medium-budget-exhausted"),
+)
+async def test_medium_finding_uses_bounded_repair_or_manual_handoff(constraints, repair_expected):
+    state = OrchestratorState.model_validate(
+        {
+            "task": {"task_text": "fix the feature", "constraints": constraints},
+            "verification": {"status": "passed", "items": []},
+            "result": {"status": "success", "summary": "done", "files_changed": ["main.py"]},
+            "dispatch": {"worker_type": "antigravity"},
+        }
+    )
+    review_payload = {
+        "summary": "Actionable issue found",
+        "confidence": 0.9,
+        "outcome": "findings",
+        "findings": [
+            {
+                "title": "Incorrect behavior",
+                "category": "logic",
+                "confidence": 0.9,
+                "file_path": "main.py",
+                "line_start": 1,
+                "severity": "medium",
+                "why_it_matters": "The feature behaves incorrectly.",
+            }
+        ],
+    }
+    mock_reviewer = AsyncMock()
+    mock_reviewer.run.return_value = WorkerResult(
+        status="success",
+        summary=json.dumps(review_payload),
+    )
+
+    result = await review_result(state, worker_factory={"antigravity": mock_reviewer})
+
+    assert result["repair_handoff_requested"] is repair_expected
+    task_constraints = result["task"]["constraints"]
+    if repair_expected:
+        assert task_constraints["independent_review_repair_passes_used"] == 1
+        assert task_constraints["independent_review_repair_request"]
+        assert result.get("result", {}).get("failure_kind") != "incomplete_delivery"
+    else:
+        assert result["result"]["failure_kind"] == "incomplete_delivery"
+        assert task_constraints.get("independent_review_repair_request") is None
+
+
+@pytest.mark.anyio
 async def test_review_result_skips_when_not_successful():
     state = OrchestratorState.model_validate(
         {
