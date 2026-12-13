@@ -7,6 +7,8 @@ completed-task ledger; keep completed work here instead.
 
 ### Added
 
+- Feat(orchestrator): configure a separate Codex planner model ([#513](https://github.com/natanayalo/code-agent/pull/513))
+
 - Feat(dashboard): add top-level Decision Summary and collapsible Debug drawer ([#514](https://github.com/natanayalo/code-agent/pull/514))
 
 - Feat(deployment): add an isolated Codex-only worker override ([#501](https://github.com/natanayalo/code-agent/pull/501))
