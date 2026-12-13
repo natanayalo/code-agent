@@ -147,6 +147,8 @@ completed-task ledger; keep completed work here instead.
 
 ### Changed
 
+- Refactor: unify broker-side GitHub credential resolution ([#519](https://github.com/natanayalo/code-agent/pull/519))
+
 - Record managed Codex token and cache usage ([#512](https://github.com/natanayalo/code-agent/pull/512))
 
 - Make pilot verification reproducible and retain stage evidence ([#517](https://github.com/natanayalo/code-agent/pull/517))
