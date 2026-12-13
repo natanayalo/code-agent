@@ -87,7 +87,6 @@ from orchestrator.nodes.ingestion import (
     classify_task,
     ingest_task,
     load_repo_profile_node,
-    plan_task,
 )
 from orchestrator.nodes.provisioning import (
     build_init_environment_node,
@@ -1118,7 +1117,6 @@ class TaskExecutionActivities:
         for node in [
             ingest_task,
             classify_task,
-            plan_task,
             load_repo_profile_node,
             self.generate_task_spec_and_route_node,
             check_approval,

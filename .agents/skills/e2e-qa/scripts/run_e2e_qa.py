@@ -68,9 +68,9 @@ FANOUT_QA_ENABLED: Final[bool] = _is_enabled(os.environ.get("CODE_AGENT_QA_FANOU
 FANOUT_TASK_TEXT: Final[str] = os.environ.get(
     "CODE_AGENT_QA_FANOUT_TASK_TEXT",
     (
-        "Audit two independent read-only repository inspections across files: summarize "
-        "README.md and list the top-level tracked files. Do not modify files, create artifacts, "
-        "or commit."
+        "Plan two parallel read-only checks: summarize README.md and list the top-level "
+        "tracked files. Then combine both results to identify any top-level files omitted "
+        "from the README. Do not modify files, create artifacts, or commit."
     ),
 )
 EXPECT_DECOMPOSED_DAG: Final[bool] = os.environ.get(
@@ -160,12 +160,7 @@ async def main():
             "read_only": True,
             "delivery_mode": "summary",
         }
-        payload["worker_profile_override"] = os.environ.get(
-            "CODE_AGENT_QA_FANOUT_PROFILE",
-            "codex-native-executor-read-only",
-        )
-        worker_override = os.environ.get("CODE_AGENT_QA_FANOUT_WORKER_OVERRIDE", "codex").strip()
-    if worker_override:
+    elif worker_override and not EXPECT_DECOMPOSED_DAG:
         payload["worker_override"] = worker_override
 
     async with httpx.AsyncClient() as client:

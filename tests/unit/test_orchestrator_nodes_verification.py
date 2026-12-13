@@ -52,19 +52,24 @@ async def test_verify_node_handles_independent_verifier_status(
         commands_run=[],
     )
 
+    check_metadata = {"commands": ["pytest -q"], "status": "passed"}
     monkeypatch.setattr(
         "orchestrator.nodes.verification.run_deterministic_verification",
-        AsyncMock(return_value=("passed", "ok", None)),
+        AsyncMock(return_value=("passed", "ok", check_metadata)),
     )
 
     # Test warning status
+    independent_run = AsyncMock(
+        return_value=("warning", "infra unavailable", "infra_verifier_unavailable")
+    )
     monkeypatch.setattr(
         "orchestrator.nodes.verification.run_independent_verifier",
-        AsyncMock(return_value=("warning", "infra unavailable", "infra_verifier_unavailable")),
+        independent_run,
     )
     node = build_verify_result_node(enable_independent_verifier=True)
     response = await node(state)
     assert response["verification"]["status"] == "warning"
+    assert independent_run.await_args.kwargs["deterministic_verification"] == check_metadata
 
     # Test passed status
     monkeypatch.setattr(
