@@ -5,7 +5,8 @@ from __future__ import annotations
 import json
 import logging
 import re
-from typing import Any
+from http.client import HTTPMessage
+from typing import IO, Any
 from urllib.parse import quote, urlencode, urlparse
 from urllib.request import HTTPRedirectHandler, Request, build_opener, urlopen
 
@@ -16,7 +17,15 @@ API = "https://api.github.com"
 class _SafeRedirectHandler(HTTPRedirectHandler):
     """Do not forward API credentials to a redirected log host."""
 
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
+    def redirect_request(
+        self,
+        req: Request,
+        fp: IO[bytes],
+        code: int,
+        msg: str,
+        headers: HTTPMessage,
+        newurl: str,
+    ) -> Request | None:
         redirected = super().redirect_request(req, fp, code, msg, headers, newurl)
         if redirected and urlparse(newurl).netloc != urlparse(req.full_url).netloc:
             redirected.remove_header("Authorization")
