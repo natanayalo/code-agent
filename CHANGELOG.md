@@ -280,6 +280,8 @@ completed-task ledger; keep completed work here instead.
 
 ### Fixed
 
+- Fix: use Codex review settings for verification ([#518](https://github.com/natanayalo/code-agent/pull/518))
+
 - Fix(codex): relay authenticated Responses streams without a media header ([#505](https://github.com/natanayalo/code-agent/pull/505))
 
 - Fix(scripts): support PowerShell 5.1 hex digest in m2_preservation.ps1 ([#499](https://github.com/natanayalo/code-agent/pull/499))
