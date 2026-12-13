@@ -13,40 +13,22 @@ from urllib.request import Request, urlopen
 from sqlalchemy.orm import Session
 
 from db.models import Task
+from orchestrator.github_credentials import resolve_repository_github_token
 from orchestrator.github_repo import github_repo_spec_from_url
 from sandbox.ephemeral_store_postgres import PostgresEphemeralSecretStore
-from sandbox.secrets import SecretExposurePolicy, SecretScope
 
 logger = logging.getLogger(__name__)
 
 
 def _task_github_token(session: Session, task: Task) -> str | None:
     """Use only the matched task's delivery credentials and configured API token."""
-    secrets = task.secrets or {}
-    token = secrets.get("GH_TOKEN") or secrets.get("GITHUB_TOKEN")
-    if token:
-        return token
     store = PostgresEphemeralSecretStore(session)
-    for ref in task.secret_refs or []:
-        name = ref.get("name")
-        if not isinstance(name, str) or not name.startswith("ephem_"):
-            continue
-        try:
-            record = store.get_record(name, task_id=task.id)
-        except (RuntimeError, ValueError) as exc:
-            logger.info(
-                "Unable to resolve task delivery credential",
-                extra={"error_type": type(exc).__name__},
-            )
-            continue
-        if (
-            record
-            and record.required_scope == SecretScope.GIT_PUSH
-            and record.exposure_policy == SecretExposurePolicy.BROKER_ONLY
-            and record.value
-        ):
-            return record.value
-    return os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
+    return resolve_repository_github_token(
+        task_id=task.id,
+        task_secrets=task.secrets,
+        secret_refs=task.secret_refs,
+        secret_store=store,
+    )
 
 
 def _fetch_current_pull_request(

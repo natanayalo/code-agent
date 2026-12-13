@@ -432,7 +432,6 @@ async def test_run_deliver_result_resolves_broker_only_github_token(
     )
     store = MagicMock()
     store.get_record.return_value = record
-    store.get.return_value = "broker-token"
     metadata = {
         "delivery_mode": "draft_pr",
         "branch_name": "qa/evidence",
@@ -459,7 +458,7 @@ async def test_run_deliver_result_resolves_broker_only_github_token(
 
     assert res["timeline_events"][0].event_type == TimelineEventType.DELIVERY_COMPLETED
     assert capture_mock.call_args.args[2] == "broker-token"
-    store.get.assert_called_once_with(secret_ref_name, task_id="task-123")
+    store.get_record.assert_called_once_with(secret_ref_name, task_id="task-123")
 
 
 @pytest.mark.asyncio
