@@ -91,6 +91,15 @@ def _assert_usage(stdout: str, task_id: str) -> None:
     assert usage.attempts[0]["cached_input_share"] == 0.4
 
 
+def _assert_manifest(manifest_path: Path, tmp_path: Path) -> None:
+    manifest = json.loads(manifest_path.read_text())
+    assert manifest["network_policy"] == "private_codex_gateway"
+    assert manifest["provider_auth_scope"] == "renewable_task_lease"
+    assert manifest["workspace_mode"] == "read_only"
+    assert manifest["cleanup"] == "removed", manifest["cleanup"]
+    assert not list(tmp_path.glob(".codex-lease-*"))
+
+
 def _exercise(
     tmp_path: Path,
     image: str,
@@ -157,12 +166,7 @@ def _exercise(
         context=run.context,
     )
 
-    manifest = json.loads(result.manifest_path.read_text())
-    assert manifest["network_policy"] == "private_codex_gateway"
-    assert manifest["provider_auth_scope"] == "renewable_task_lease"
-    assert manifest["workspace_mode"] == "read_only"
-    assert manifest["cleanup"] == "removed", manifest["cleanup"]
-    assert not list(tmp_path.glob(".codex-lease-*"))
+    _assert_manifest(result.manifest_path, tmp_path)
     if cancel:
         assert result.termination_reason == "cancelled"
         assert ".initial" in (home / "auth.json").read_text()
