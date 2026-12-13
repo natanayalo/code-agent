@@ -7,6 +7,8 @@ completed-task ledger; keep completed work here instead.
 
 ### Added
 
+- Feat(bridge): expose draft PR link, changed files, and verdicts in completion summaries ([#515](https://github.com/natanayalo/code-agent/pull/515))
+
 - Feat(orchestrator): configure a separate Codex planner model ([#513](https://github.com/natanayalo/code-agent/pull/513))
 
 - Feat(dashboard): add top-level Decision Summary and collapsible Debug drawer ([#514](https://github.com/natanayalo/code-agent/pull/514))
