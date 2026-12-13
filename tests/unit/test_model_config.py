@@ -553,6 +553,13 @@ def test_resolve_codex_stage_detection() -> None:
             "gpt-5.4",
             "medium",
         ),
+        (
+            {"stage": "verification", "read_only": True},
+            "CODE_AGENT_CODEX_REVIEW_MODEL",
+            "CODE_AGENT_CODEX_REVIEW_REASONING_EFFORT",
+            "gpt-5.4",
+            "medium",
+        ),
     ],
 )
 def test_resolve_codex_model_config_stage_env_fallbacks(
@@ -568,6 +575,8 @@ def test_resolve_codex_model_config_stage_env_fallbacks(
         model_env_var: expected_model,
         effort_env_var: expected_effort,
     }
+    if stage_kwargs.get("stage") == "verification":
+        env["CODE_AGENT_CODEX_INVESTIGATION_MODEL"] = "gpt-investigation"
     cfg = resolve_codex_model_config(
         adapter_model="gpt-global",
         adapter_reasoning_effort="xhigh",
