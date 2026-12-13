@@ -281,11 +281,13 @@ def _repair_handoff_update(
     constraints = state.task.constraints
     enable_handoff = constraints.get(ENABLE_REPAIR_HANDOFF_CONSTRAINT)
 
-    # Enable by default for high-severity findings if not explicitly disabled
-    has_high_severity = any(f.severity in ("high", "critical") for f in parsed_review.findings)
+    # Enable by default for actionable medium- and higher-severity findings.
+    has_actionable_severity = any(
+        f.severity in ("medium", "high", "critical") for f in parsed_review.findings
+    )
     if enable_handoff is False:
         return None
-    if enable_handoff is not True and not has_high_severity:
+    if enable_handoff is not True and not has_actionable_severity:
         return None
 
     max_passes, used_passes = _resolve_repair_handoff_budget(constraints, state=state)
