@@ -133,6 +133,8 @@ def resolve_codex_stage(
     )
     if explicit_stage is not None:
         normalized_stage = explicit_stage.lower()
+        if normalized_stage == "verification":
+            return "review"
         if normalized_stage in ("scout", "investigation", "coding", "review"):
             return cast(CodexStage, normalized_stage)
 
