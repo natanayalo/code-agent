@@ -4,6 +4,7 @@ from unittest.mock import MagicMock
 
 from sandbox.secrets import SecretExposurePolicy, SecretRef
 from sandbox.workspace import WorkspaceCleanupPolicy, WorkspaceHandle
+from workers import CodexCliWorker
 from workers.base import WorkerRequest, WorkerRuntimeMode
 from workers.cli_runtime_types import CliRuntimeSettings
 from workers.codex_cli_worker_native import CodexCliWorkerNativeMixin
@@ -146,3 +147,36 @@ def test_codex_retains_native_failure_code_alongside_final_message(tmp_path) -> 
     )
     assert result.summary == "Findings from the repository."
     assert result.budget_usage["native_agent"]["reason_code"] == "incomplete_interim_status"
+
+
+def test_codex_native_command_applies_stage_env_over_adapter_global(tmp_path, monkeypatch) -> None:
+    monkeypatch.setenv("CODE_AGENT_CODEX_SCOUT_MODEL", "gpt-5.4-mini")
+    monkeypatch.setenv("CODE_AGENT_CODEX_SCOUT_REASONING_EFFORT", "low")
+    workspace = WorkspaceHandle(
+        workspace_path=tmp_path / "ws",
+        repo_path=tmp_path / "repo",
+        workspace_id="123",
+        task_id="abc",
+        repo_url="https://example.com/repo.git",
+        cleanup_policy=WorkspaceCleanupPolicy(),
+    )
+    adapter = MagicMock()
+    adapter.model = "gpt-4o"
+    adapter.profile = "fast"
+    adapter.env = {}
+    worker = CodexCliWorker(runtime_adapter=adapter, workspace_root=tmp_path)
+    command, metadata = worker._build_native_command(
+        workspace=workspace,
+        request=WorkerRequest(
+            task_text="Scout improvements",
+            repo_url="https://example.com/repo.git",
+            read_only=True,
+            constraints={"task_type": "scout", "read_only": True},
+        ),
+        final_message_path=tmp_path / "final.txt",
+        runtime_mode=WorkerRuntimeMode.NATIVE_AGENT,
+        managed_codex=False,
+    )
+    assert command[command.index("--model") + 1] == "gpt-5.4-mini"
+    assert command[command.index("-c") + 1] == 'model_reasoning_effort="low"'
+    assert metadata["model_source"] == "environment"

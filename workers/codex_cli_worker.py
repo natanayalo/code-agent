@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import logging
-import os
 import re
 from collections.abc import Callable, Mapping
 from pathlib import Path
@@ -128,7 +127,10 @@ def _workspace_error_result(
     )
 
 
-from workers.codex_cli_worker_native import CodexCliWorkerNativeMixin  # noqa: E402
+from workers.codex_cli_worker_native import (  # noqa: E402
+    CodexCliWorkerNativeMixin,
+    _resolve_codex_model_env,
+)
 from workers.runtime_executor import RuntimeExecutor  # noqa: E402
 from workers.sandbox_adapter import SandboxSessionAdapter, ShellSessionFactory  # noqa: E402
 
@@ -408,7 +410,9 @@ class CodexCliWorker(CodexCliWorkerNativeMixin, Worker):
                 manifest_worker=manifest_worker,
                 adapter_model=adapter_model,
                 adapter_reasoning_effort=adapter_effort,
-                env=adapter_env if adapter_env is not None else os.environ,
+                env=_resolve_codex_model_env(self, adapter_env),
+                task_spec=request.task_spec,
+                read_only=request.read_only,
             )
         except ValueError:
             return request.model_execution

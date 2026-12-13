@@ -129,6 +129,9 @@ class CodexExecCliRuntimeAdapter(CliRuntimeAdapter):
             if isinstance(override, str) and override.strip()
         )
         self.env = build_codex_subprocess_env(resolved_env)
+        self._model_env = {
+            k: v for k, v in resolved_env.items() if k.startswith("CODE_AGENT_CODEX_")
+        }
         self.model_config = model_config
 
     def with_model_config(self, model_config: ResolvedModelConfig) -> CodexExecCliRuntimeAdapter:

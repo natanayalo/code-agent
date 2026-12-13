@@ -147,12 +147,16 @@ def _resolve_runtime_model_context(
 
     manifest_worker = (request.runtime_manifest or {}).get("worker")
     if isinstance(adapter, CodexExecCliRuntimeAdapter):
+        model_env = dict(adapter._model_env) if getattr(adapter, "_model_env", None) else {}
+        model_env.update(adapter.env)
         resolved_config = resolve_codex_model_config(
             task_constraints=request.constraints,
             manifest_worker=manifest_worker,
             adapter_model=adapter.model,
             adapter_reasoning_effort=adapter.reasoning_effort,
-            env=adapter.env,
+            env=model_env,
+            task_spec=request.task_spec,
+            read_only=request.read_only,
         )
         bound_adapter = adapter.with_model_config(resolved_config)
         return bound_adapter, resolved_config.to_metadata()

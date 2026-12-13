@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import os
 import re
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from typing import Any, Final
+from typing import Any, Final, Literal, cast
 
 from workers.base import (
     ConfigSource,
@@ -23,6 +23,21 @@ DEFAULT_ANTIGRAVITY_REASONING_EFFORT: Final[str] = "medium"
 
 CODEX_MODEL_ENV_VAR: Final[str] = "CODE_AGENT_CODEX_MODEL"
 CODEX_REASONING_EFFORT_ENV_VAR: Final[str] = "CODE_AGENT_CODEX_REASONING_EFFORT"
+
+CodexStage = Literal["scout", "investigation", "coding", "review"]
+
+CODEX_STAGE_MODEL_ENV_VARS: Final[dict[CodexStage, str]] = {
+    "scout": "CODE_AGENT_CODEX_SCOUT_MODEL",
+    "investigation": "CODE_AGENT_CODEX_INVESTIGATION_MODEL",
+    "coding": "CODE_AGENT_CODEX_CODING_MODEL",
+    "review": "CODE_AGENT_CODEX_REVIEW_MODEL",
+}
+CODEX_STAGE_REASONING_EFFORT_ENV_VARS: Final[dict[CodexStage, str]] = {
+    "scout": "CODE_AGENT_CODEX_SCOUT_REASONING_EFFORT",
+    "investigation": "CODE_AGENT_CODEX_INVESTIGATION_REASONING_EFFORT",
+    "coding": "CODE_AGENT_CODEX_CODING_REASONING_EFFORT",
+    "review": "CODE_AGENT_CODEX_REVIEW_REASONING_EFFORT",
+}
 
 ANTIGRAVITY_MODEL_ENV_VAR: Final[str] = "CODE_AGENT_ANTIGRAVITY_MODEL"
 ANTIGRAVITY_REASONING_EFFORT_ENV_VAR: Final[str] = "CODE_AGENT_ANTIGRAVITY_REASONING_EFFORT"
@@ -92,44 +107,73 @@ def parse_antigravity_model_slug(raw_model: str) -> tuple[str, str | None]:
     return cleaned, None
 
 
-def _resolve_codex_model(
+def _task_spec_is_read_only(task_spec: Mapping[str, Any] | None) -> bool:
+    """Return whether a serialized TaskSpec contract forbids workspace file writes."""
+    if not isinstance(task_spec, Mapping):
+        return False
+    if str(task_spec.get("task_type") or "").strip().lower() == "scout":
+        return True
+    allowed_actions = task_spec.get("allowed_actions")
+    if isinstance(allowed_actions, list | tuple | set) and allowed_actions:
+        return "modify_workspace_files" not in allowed_actions
+    return False
+
+
+def resolve_codex_stage(
     *,
-    requested_model: str | None,
-    manifest: Mapping[str, Any],
-    adapter_model: str | None,
+    stage: str | None = None,
+    task_constraints: Mapping[str, Any] | None = None,
+    task_spec: Mapping[str, Any] | None = None,
+    read_only: bool | None = None,
+) -> CodexStage:
+    """Resolve the Codex execution stage for per-stage model/effort env fallbacks."""
+    constraints = task_constraints or {}
+    explicit_stage = _clean_str(
+        stage or constraints.get("codex_stage") or constraints.get("execution_stage")
+    )
+    if explicit_stage is not None:
+        normalized_stage = explicit_stage.lower()
+        if normalized_stage in ("scout", "investigation", "coding", "review"):
+            return cast(CodexStage, normalized_stage)
+
+    spec = task_spec or {}
+    task_type = _clean_str(constraints.get("task_type") or spec.get("task_type"))
+    normalized_type = task_type.lower() if task_type is not None else None
+    if normalized_type == "scout":
+        return "scout"
+
+    is_read_only = (
+        bool(read_only) or constraints.get("read_only") is True or _task_spec_is_read_only(spec)
+    )
+    if is_read_only or normalized_type == "investigation":
+        return "investigation"
+
+    return "coding"
+
+
+def _resolve_codex_field(
+    *,
+    requested: str | None,
+    manifest_value: Any,
+    adapter_value: str | None,
+    stage_env_var: str,
+    global_env_var: str,
     resolved_env: Mapping[str, str],
-    default_model: str,
+    default_value: str,
+    normalizer: Callable[[Any | None], str | None],
 ) -> tuple[str, ConfigSource]:
-    """Resolve effective Codex model and provenance."""
-    if requested_model is not None:
-        return requested_model, "task_override"
-    if (manifest_model := _clean_str(manifest.get("model"))) is not None:
-        return manifest_model, "worker_profile"
-    if adapter_model is not None and _clean_str(adapter_model) is not None:
-        return _clean_str(adapter_model) or default_model, "environment"
-    if (env_model := _clean_str(resolved_env.get(CODEX_MODEL_ENV_VAR))) is not None:
-        return env_model, "environment"
-    return default_model, "provider_default"
-
-
-def _resolve_codex_effort(
-    *,
-    requested_effort: str | None,
-    manifest: Mapping[str, Any],
-    adapter_effort: str | None,
-    resolved_env: Mapping[str, str],
-    default_effort: str,
-) -> tuple[str | None, ConfigSource | None]:
-    """Resolve effective Codex reasoning effort and provenance."""
-    if requested_effort is not None:
-        return requested_effort, "task_override"
-    if (manifest_effort := _clean_effort(manifest.get("reasoning_effort"))) is not None:
-        return manifest_effort, "worker_profile"
-    if adapter_effort is not None and _clean_effort(adapter_effort) is not None:
-        return _clean_effort(adapter_effort), "environment"
-    if (env_effort := _clean_effort(resolved_env.get(CODEX_REASONING_EFFORT_ENV_VAR))) is not None:
-        return env_effort, "environment"
-    return default_effort, "provider_default"
+    """Resolve one Codex config field following strict layered precedence."""
+    if requested is not None:
+        return requested, "task_override"
+    if (manifest_cleaned := normalizer(manifest_value)) is not None:
+        return manifest_cleaned, "worker_profile"
+    if (stage_env_val := normalizer(resolved_env.get(stage_env_var))) is not None:
+        return stage_env_val, "environment"
+    if (adapter_cleaned := normalizer(adapter_value)) is not None:
+        return adapter_cleaned, "environment"
+    if (global_env_val := normalizer(resolved_env.get(global_env_var))) is not None:
+        return global_env_val, "environment"
+    return default_value, "provider_default"
 
 
 def resolve_codex_model_config(
@@ -141,14 +185,23 @@ def resolve_codex_model_config(
     env: Mapping[str, str] | None = None,
     default_model: str = DEFAULT_CODEX_MODEL,
     default_reasoning_effort: str = DEFAULT_CODEX_REASONING_EFFORT,
+    stage: str | None = None,
+    task_spec: Mapping[str, Any] | None = None,
+    read_only: bool | None = None,
 ) -> ResolvedModelConfig:
     """Resolve Codex model and effort following strict precedence:
 
-    task constraint > manifest profile > adapter/env > provider default.
+    task constraint > manifest profile > stage env > adapter/global env > provider default.
     """
     constraints = dict(task_constraints or {})
     manifest = dict(manifest_worker or {})
     resolved_env = dict(env or {})
+    resolved_stage = resolve_codex_stage(
+        stage=stage,
+        task_constraints=constraints,
+        task_spec=task_spec,
+        read_only=read_only,
+    )
 
     requested_model = _clean_str(
         constraints.get("codex_model")
@@ -158,19 +211,25 @@ def resolve_codex_model_config(
         constraints.get("codex_reasoning_effort") or constraints.get("reasoning_effort")
     )
 
-    effective_model, model_source = _resolve_codex_model(
-        requested_model=requested_model,
-        manifest=manifest,
-        adapter_model=adapter_model,
+    effective_model, model_source = _resolve_codex_field(
+        requested=requested_model,
+        manifest_value=manifest.get("model"),
+        adapter_value=adapter_model,
+        stage_env_var=CODEX_STAGE_MODEL_ENV_VARS[resolved_stage],
+        global_env_var=CODEX_MODEL_ENV_VAR,
         resolved_env=resolved_env,
-        default_model=default_model,
+        default_value=default_model,
+        normalizer=_clean_str,
     )
-    effective_effort, effort_source = _resolve_codex_effort(
-        requested_effort=requested_effort,
-        manifest=manifest,
-        adapter_effort=adapter_reasoning_effort,
+    effective_effort, effort_source = _resolve_codex_field(
+        requested=requested_effort,
+        manifest_value=manifest.get("reasoning_effort"),
+        adapter_value=adapter_reasoning_effort,
+        stage_env_var=CODEX_STAGE_REASONING_EFFORT_ENV_VARS[resolved_stage],
+        global_env_var=CODEX_REASONING_EFFORT_ENV_VAR,
         resolved_env=resolved_env,
-        default_effort=default_reasoning_effort,
+        default_value=default_reasoning_effort,
+        normalizer=_clean_effort,
     )
 
     return ResolvedModelConfig(
@@ -379,6 +438,27 @@ def build_antigravity_model_cli_args(config: ResolvedModelConfig) -> list[str]:
     return args
 
 
+def _merge_worker_profile_manifest(
+    manifest_worker: Mapping[str, Any] | None,
+    worker_profile: WorkerProfile | Mapping[str, Any] | None,
+) -> dict[str, Any]:
+    """Merge optional worker_profile defaults into a manifest_worker copy."""
+    manifest = dict(manifest_worker or {})
+    if worker_profile is None:
+        return manifest
+    if isinstance(worker_profile, Mapping):
+        if worker_profile.get("model") is not None:
+            manifest.setdefault("model", worker_profile.get("model"))
+        if worker_profile.get("reasoning_effort") is not None:
+            manifest.setdefault("reasoning_effort", worker_profile.get("reasoning_effort"))
+    elif hasattr(worker_profile, "model"):
+        if worker_profile.model is not None:
+            manifest.setdefault("model", worker_profile.model)
+        if getattr(worker_profile, "reasoning_effort", None) is not None:
+            manifest.setdefault("reasoning_effort", worker_profile.reasoning_effort)
+    return manifest
+
+
 def resolve_codex_model_execution(
     *,
     task_constraints: Mapping[str, Any] | None = None,
@@ -389,21 +469,12 @@ def resolve_codex_model_execution(
     env: Mapping[str, str] | None = None,
     default_model: str = DEFAULT_CODEX_MODEL,
     default_reasoning_effort: str = DEFAULT_CODEX_REASONING_EFFORT,
+    stage: str | None = None,
+    task_spec: Mapping[str, Any] | None = None,
+    read_only: bool | None = None,
 ) -> ModelExecutionMetadata:
     """Resolve authoritative ModelExecutionMetadata for a Codex run."""
-    manifest = dict(manifest_worker or {})
-    if worker_profile is not None:
-        if isinstance(worker_profile, Mapping):
-            if worker_profile.get("model") is not None:
-                manifest.setdefault("model", worker_profile.get("model"))
-            if worker_profile.get("reasoning_effort") is not None:
-                manifest.setdefault("reasoning_effort", worker_profile.get("reasoning_effort"))
-        elif hasattr(worker_profile, "model"):
-            if worker_profile.model is not None:
-                manifest.setdefault("model", worker_profile.model)
-            if getattr(worker_profile, "reasoning_effort", None) is not None:
-                manifest.setdefault("reasoning_effort", worker_profile.reasoning_effort)
-
+    manifest = _merge_worker_profile_manifest(manifest_worker, worker_profile)
     return resolve_codex_model_config(
         task_constraints=task_constraints,
         manifest_worker=manifest,
@@ -412,6 +483,9 @@ def resolve_codex_model_execution(
         env=env,
         default_model=default_model,
         default_reasoning_effort=default_reasoning_effort,
+        stage=stage,
+        task_spec=task_spec,
+        read_only=read_only,
     ).to_metadata()
 
 
@@ -427,19 +501,7 @@ def resolve_antigravity_model_execution(
     default_reasoning_effort: str = DEFAULT_ANTIGRAVITY_REASONING_EFFORT,
 ) -> ModelExecutionMetadata:
     """Resolve authoritative ModelExecutionMetadata for an Antigravity run."""
-    manifest = dict(manifest_worker or {})
-    if worker_profile is not None:
-        if isinstance(worker_profile, Mapping):
-            if worker_profile.get("model") is not None:
-                manifest.setdefault("model", worker_profile.get("model"))
-            if worker_profile.get("reasoning_effort") is not None:
-                manifest.setdefault("reasoning_effort", worker_profile.get("reasoning_effort"))
-        elif hasattr(worker_profile, "model"):
-            if worker_profile.model is not None:
-                manifest.setdefault("model", worker_profile.model)
-            if getattr(worker_profile, "reasoning_effort", None) is not None:
-                manifest.setdefault("reasoning_effort", worker_profile.reasoning_effort)
-
+    manifest = _merge_worker_profile_manifest(manifest_worker, worker_profile)
     return resolve_antigravity_model_config(
         task_constraints=task_constraints,
         manifest_worker=manifest,
@@ -459,6 +521,9 @@ def resolve_worker_model_execution(
     environ: Mapping[str, str] | None = None,
     default_model: str | None = None,
     default_reasoning_effort: str | None = None,
+    stage: str | None = None,
+    task_spec: Mapping[str, Any] | None = None,
+    read_only: bool | None = None,
 ) -> ModelExecutionMetadata | None:
     """Resolve authoritative execution metadata before/at worker dispatch."""
     norm_provider = provider.strip().lower() if isinstance(provider, str) else ""
@@ -471,6 +536,9 @@ def resolve_worker_model_execution(
                 env=effective_env,
                 default_model=default_model or DEFAULT_CODEX_MODEL,
                 default_reasoning_effort=default_reasoning_effort or DEFAULT_CODEX_REASONING_EFFORT,
+                stage=stage,
+                task_spec=task_spec,
+                read_only=read_only,
             )
         if norm_provider in ("antigravity", "gemini"):
             return resolve_antigravity_model_execution(

@@ -755,3 +755,29 @@ def test_build_memory_context_section_keeps_later_fields_after_long_active_goal(
     assert "- newest.py" in section
     assert "[Additional compact-session context omitted by prompt budget.]" in section
     assert len(section) <= COMPACT_SESSION_STATE_MAX_CHARACTERS
+
+
+def test_build_system_prompt_scout_includes_proposal_quality_guidance(tmp_path) -> None:
+    """Scout overlay should require file paths, acceptance checks, and non-goals."""
+    (tmp_path / "README.md").write_text("# Demo\n", encoding="utf-8")
+    request = WorkerRequest(
+        task_text="Scout improvements",
+        repo_url="https://example.com/repo.git",
+        constraints={"task_type": "scout", "scout_mode": "repo"},
+    )
+    prompt = build_system_prompt(request, tmp_path)
+
+    assert "Proposal quality requirements (keep the JSON contract unchanged):" in prompt
+    assert (
+        "`description`: state the concrete change, exact target file paths, "
+        "and explicit non-goals." in prompt
+    )
+    assert (
+        "`implementation_slice`: specify the minimal bounded edit scope, exact target file "
+        "paths, and explicit non-goals." in prompt
+    )
+    assert (
+        "`validation_path`: specify concrete acceptance checks and runnable test commands "
+        "or files." in prompt
+    )
+    assert 'The object must be `{ "proposals": [...] }`' in prompt

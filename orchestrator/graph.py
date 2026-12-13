@@ -109,6 +109,7 @@ from orchestrator.state import (
     TaskSpec,
     WorkerDispatch,
     WorkerType,
+    is_task_read_only,
 )
 from orchestrator.task_spec import (
     apply_repo_profile_to_task_spec,
@@ -988,6 +989,10 @@ def _resolve_state_model_execution(
             worker_profile=worker_prof,
             default_model=model,
             default_reasoning_effort=reasoning_effort,
+            task_spec=(
+                state.task_spec.model_dump(mode="json") if state.task_spec is not None else None
+            ),
+            read_only=is_task_read_only(state),
         )
     except ValueError:
         return None

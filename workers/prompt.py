@@ -299,6 +299,42 @@ def _scout_max_proposals_from_constraints(constraints: dict[str, Any] | None) ->
         return 3
 
 
+def _build_scout_mode_instructions_lines(
+    scout_mode: ScoutMode,
+    scout_focus: str | None,
+) -> list[str]:
+    """Build mode-specific guidance lines for Scout prompts."""
+    lines = ["\nMode Instructions:"]
+    if scout_mode == "repo":
+        lines.append(
+            "- Focus on inspecting the local repository to identify technical debt, "
+            "refactoring opportunities, or bugs."
+        )
+    elif scout_mode == "research":
+        lines.append(
+            "- Focus on researching specific topics or external references to propose "
+            "architectural improvements."
+        )
+        if scout_focus:
+            lines.append(f"  Pay close attention to the requested focus area: {scout_focus}")
+        lines.append(
+            "- Source Policy: use available/local evidence first, cite external references "
+            "only if tools/network policy permits, and explicitly state when external "
+            "research could not be performed."
+        )
+    elif scout_mode == "deep":
+        lines.append(
+            "- Use a repo-first, then targeted-research structure when available; "
+            "do not exceed the task budget."
+        )
+        lines.append(
+            "- Source Policy: use available/local evidence first, cite external references "
+            "only if tools/network policy permits, and explicitly state when external "
+            "research could not be performed."
+        )
+    return lines
+
+
 def build_scout_overlay_section(request: WorkerRequest) -> str:
     """Describe scout mode instructions and proposal-oriented output rules."""
     constraints = request.constraints or {}
@@ -333,6 +369,13 @@ def build_scout_overlay_section(request: WorkerRequest) -> str:
         "- hitl_need: `required`, `optional`, or `none`",
         "Evidence must be a non-empty array of concrete file paths, line numbers, "
         "observed command output, or external references.",
+        "Proposal quality requirements (keep the JSON contract unchanged):",
+        "- `description`: state the concrete change, exact target file paths, "
+        "and explicit non-goals.",
+        "- `implementation_slice`: specify the minimal bounded edit scope, exact target file "
+        "paths, and explicit non-goals.",
+        "- `validation_path`: specify concrete acceptance checks and runnable test commands "
+        "or files.",
     ]
 
     lines.append(f"\nMode: `{scout_mode}`")
@@ -341,34 +384,7 @@ def build_scout_overlay_section(request: WorkerRequest) -> str:
     if scout_focus:
         lines.append(f"Focus: {scout_focus}")
 
-    lines.append("\nMode Instructions:")
-    if scout_mode == "repo":
-        lines.append(
-            "- Focus on inspecting the local repository to identify technical debt, "
-            "refactoring opportunities, or bugs."
-        )
-    elif scout_mode == "research":
-        lines.append(
-            "- Focus on researching specific topics or external references to propose "
-            "architectural improvements."
-        )
-        if scout_focus:
-            lines.append(f"  Pay close attention to the requested focus area: {scout_focus}")
-        lines.append(
-            "- Source Policy: use available/local evidence first, cite external references "
-            "only if tools/network policy permits, and explicitly state when external "
-            "research could not be performed."
-        )
-    elif scout_mode == "deep":
-        lines.append(
-            "- Use a repo-first, then targeted-research structure when available; "
-            "do not exceed the task budget."
-        )
-        lines.append(
-            "- Source Policy: use available/local evidence first, cite external references "
-            "only if tools/network policy permits, and explicitly state when external "
-            "research could not be performed."
-        )
+    lines.extend(_build_scout_mode_instructions_lines(scout_mode, scout_focus))
 
     return "\n".join(lines)
 

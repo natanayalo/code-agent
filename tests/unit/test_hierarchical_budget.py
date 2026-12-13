@@ -434,3 +434,106 @@ def test_evaluate_hierarchical_budget_compliance_clean_and_violations():
     assert not report_violated.repair_passes_compliant
     assert not report_violated.concurrency_compliant
     assert len(report_violated.violations) == 5
+
+
+def test_human_approval_wait_excluded_from_wall_seconds_used():
+    from datetime import timedelta
+
+    t0 = datetime(2026, 10, 20, 12, 0, 0, tzinfo=UTC)
+    events = [
+        TaskTimelineEventState(event_type="task_ingested", sequence_number=1, created_at=t0),
+        TaskTimelineEventState(
+            event_type="approval_requested",
+            sequence_number=2,
+            message="Approval requested: high risk",
+            payload={"required": True, "status": "pending"},
+            created_at=t0 + timedelta(seconds=5),
+        ),
+        TaskTimelineEventState(
+            event_type="approval_granted",
+            sequence_number=3,
+            created_at=t0 + timedelta(seconds=3605),
+        ),
+        TaskTimelineEventState(
+            event_type="worker_completed",
+            sequence_number=4,
+            created_at=t0 + timedelta(seconds=3645),
+        ),
+    ]
+    state = _make_state(
+        budget={"max_task_wall_time_seconds": 300, "max_worker_calls": 4},
+        timeline_events=events,
+        result=WorkerResult(status="success", budget_usage={"wall_clock_seconds": 40.0}),
+    )
+
+    ledger = compute_hierarchical_budget_ledger(state, active_slice="primary")
+    assert ledger.wall_clock_seconds_used == 45.0
+    assert ledger.exhausted_dimension is None
+    eligible, reason, _ = check_pre_dispatch_budget_gate(state, active_slice="primary")
+    assert eligible
+    assert reason is None
+
+
+def test_human_interaction_and_unclosed_approval_waits_excluded_and_clamped():
+    from datetime import timedelta
+
+    t0 = datetime(2026, 10, 20, 12, 0, 0, tzinfo=UTC)
+    events = [
+        TaskTimelineEventState(
+            event_type="interaction_requested",
+            sequence_number=1,
+            created_at=t0,
+        ),
+        TaskTimelineEventState(
+            event_type="human_interaction_resolved",
+            sequence_number=2,
+            created_at=t0 + timedelta(seconds=900),
+        ),
+        TaskTimelineEventState(
+            event_type="approval_requested",
+            sequence_number=3,
+            payload={"required": True},
+            created_at=t0 + timedelta(seconds=920),
+        ),
+        TaskTimelineEventState(
+            event_type="worker_dispatched",
+            sequence_number=4,
+            created_at=t0 + timedelta(seconds=1920),
+        ),
+    ]
+    state = _make_state(
+        budget={"max_task_wall_time_seconds": 300},
+        timeline_events=events,
+        result=WorkerResult(status="success", budget_usage={"wall_clock_seconds": 25.0}),
+    )
+
+    ledger = compute_hierarchical_budget_ledger(state, active_slice="primary")
+    # Total span 1920s - (900s interaction + 1000s unclosed approval) = 20s; summed_wall = 25s
+    assert ledger.wall_clock_seconds_used == 25.0
+
+
+def test_non_blocking_approval_check_event_not_treated_as_human_wait():
+    from datetime import timedelta
+
+    t0 = datetime(2026, 10, 20, 12, 0, 0, tzinfo=UTC)
+    events = [
+        TaskTimelineEventState(
+            event_type="approval_requested",
+            sequence_number=1,
+            message="Approval not required.",
+            payload=None,
+            created_at=t0,
+        ),
+        TaskTimelineEventState(
+            event_type="worker_completed",
+            sequence_number=2,
+            created_at=t0 + timedelta(seconds=120),
+        ),
+    ]
+    state = _make_state(
+        budget={"max_task_wall_time_seconds": 300},
+        timeline_events=events,
+    )
+
+    ledger = compute_hierarchical_budget_ledger(state, active_slice="primary")
+    assert ledger.wall_clock_seconds_used == 120.0

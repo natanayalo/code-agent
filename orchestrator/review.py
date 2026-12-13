@@ -40,6 +40,7 @@ from tools.numeric import coerce_positive_int_like
 from workers import Worker, WorkerRequest, WorkerRuntimeMode
 from workers.base import WorkerUsageContext
 from workers.constants import DEFAULT_REVIEW_TIMEOUT_SECONDS
+from workers.model_config import resolve_worker_model_execution
 from workers.prompt import build_draft_pr_handoff_section
 from workers.prompt_review import build_review_prompt
 from workers.review import ReviewExecution, ReviewFinding, ReviewResult
@@ -164,6 +165,7 @@ def _cleanup_repair_handoff_constraints(constraints: Mapping[str, Any]) -> dict[
 def _build_review_request(state: OrchestratorState) -> WorkerRequest:
     constraints = dict(state.task.constraints)
     constraints["read_only"] = False
+    constraints["codex_stage"] = "review"
     if effort := constraints.pop("independent_review_codex_reasoning_effort", None):
         constraints["codex_reasoning_effort"] = effort
     if constraints.get("granted_permission") != ToolPermissionLevel.WORKSPACE_WRITE:
@@ -199,6 +201,12 @@ async def _execute_independent_reviewer(
     timeout_seconds: int,
 ) -> ReviewResult | None:
     started = time.monotonic()
+    if worker_type == "codex" and review_request.model_execution is None:
+        model_exec = resolve_worker_model_execution(
+            "codex", task_constraints=review_request.constraints, stage="review"
+        )
+        if model_exec is not None:
+            review_request = review_request.model_copy(update={"model_execution": model_exec})
     try:
         with start_optional_span(
             tracer_name="orchestrator.review",

@@ -35,9 +35,24 @@ _NEGATED_REFACTOR_PATTERN: Final[re.Pattern[str]] = re.compile(
 )
 
 
+_NEGATED_CONSTRAINT_CLAUSE_PATTERN: Final[re.Pattern[str]] = re.compile(
+    r"\b(?:do\s+not|don't|dont|must\s+not|mustn't|should\s+not|shouldn't|never|avoid|without)\s+"
+    r"(?:touch(?:ing)?|modif(?:y|ying)|edit(?:ing)?|chang(?:e|ing)|"
+    r"updat(?:e|ing)|alter(?:ing)?|delet(?:e|ing)|remov(?:e|ing)|"
+    r"access(?:ing)?|affect(?:ing)?)\b"
+    r"(?:(?![.;!\n\r)]|\b(?:but|however|instead)\b).)*",
+    re.IGNORECASE,
+)
+
+
 def _strip_negated_refactor_requests(task_text: str) -> str:
     """Remove explicit negative restrictions against refactoring from task text."""
     return _NEGATED_REFACTOR_PATTERN.sub("", task_text)
+
+
+def _strip_negated_constraint_clauses(task_text: str) -> str:
+    """Remove negated scope constraint clauses before scanning for risk markers."""
+    return _NEGATED_CONSTRAINT_CLAUSE_PATTERN.sub("", task_text)
 
 
 MINIMUM_MEANINGFUL_SUMMARY_LENGTH: Final[int] = 100
