@@ -110,7 +110,11 @@ do not treat this checklist as merged history.
 - Create a versioned, allowlisted projection of existing task snapshots rather
   than serializing the full internal `TaskSnapshot`. Include task ID, repository
   key/branch, status, timestamps, worker, approval requirement, sanitized result
-  summary, and structured failure information.
+  summary, and structured failure information. Terminal tasks can include a
+  canonical GitHub draft PR link for the task repository, up to five
+  repository-relative changed paths, and separate test and independent review
+  verdicts when recorded. Terminal Telegram notices show the same evidence
+  alongside a bounded result summary.
 - Exclude raw logs, diffs, credentials, arbitrary interaction payloads, trace
   destinations, and internal artifact paths. Redact private text and credentials
   in bounded summary/error text; treat returned prose as untrusted content.

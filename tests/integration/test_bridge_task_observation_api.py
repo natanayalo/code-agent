@@ -300,6 +300,57 @@ def _assert_no_leaks(payload: object, *extra_forbidden: str) -> None:
         assert snippet not in text
 
 
+def test_scoped_bridge_can_read_allowlisted_completion_details(bridge_env) -> None:
+    sf = bridge_env["session_factory"]
+    now = datetime(2026, 7, 1, 18, 0, tzinfo=UTC)
+    task_id = "completion-summary"
+    _seed_task(
+        sf,
+        session_id=bridge_env["session_id"],
+        task_id=task_id,
+        repo_url="https://github.com/org/dummy.git",
+        status=TaskStatus.COMPLETED,
+        created_at=now,
+    )
+    url = "https://github.com/org/dummy/pull/42"
+    with session_scope(sf) as session:
+        session.add(
+            WorkerRun(
+                task_id=task_id,
+                worker_type=WorkerType.CODEX,
+                started_at=now,
+                finished_at=now,
+                status=WorkerRunStatus.SUCCESS,
+                files_changed=["src/feature.py", _SENTINEL_WORKSPACE, "tests/test_feature.py"],
+                delivery_metadata={"delivery_mode": "draft_pr", "pr_url": url, "pr_draft": True},
+                verifier_outcome={"items": [{"label": "tests", "status": "passed"}]},
+                artifact_index=[
+                    {
+                        "artifact_type": "independent_review_result",
+                        "artifact_metadata": {
+                            "independent_review_result": {
+                                "outcome": "no_findings",
+                                "summary": _SENTINEL_ARTIFACT,
+                            }
+                        },
+                    }
+                ],
+            )
+        )
+    client: TestClient = bridge_env["client"]
+    headers = {"Authorization": f"Bearer {bridge_env['dummy_token']}"}
+    details = client.get(f"/bridge/tasks/{task_id}", headers=headers)
+    listing = client.get("/bridge/tasks", headers=headers)
+    assert details.status_code == listing.status_code == 200
+    for payload in (details.json(), listing.json()["items"][0]):
+        assert payload["pr_url"] == url
+        assert payload["changed_files"] == ["src/feature.py", "tests/test_feature.py"]
+        assert payload["test_verdict"] == "passed"
+        assert payload["review_verdict"] == "no_findings"
+        assert "changed_files" in payload["untrusted_fields"]
+        _assert_no_leaks(payload)
+
+
 def test_bridge_list_filters_authorized_repos_before_pagination(bridge_env) -> None:
     """Authorized repos filter BEFORE counts/pagination, excluding unsafe internal fields."""
     sf, sid = bridge_env["session_factory"], bridge_env["session_id"]

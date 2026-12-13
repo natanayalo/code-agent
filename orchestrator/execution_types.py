@@ -21,6 +21,7 @@ from orchestrator.execution_context import _PersistedTaskContext
 from orchestrator.execution_policy import validate_callback_url
 from orchestrator.operational_health_types import ExecutionHealthMetrics
 from orchestrator.state import AggregationRole, NodeExecutionMode, TaskSpec
+from privacy.completion import CompletionDetails
 from sandbox.secrets import DeprecatedLegacySecretsError, SecretRef
 from workers.base import normalize_worker_profile_name
 
@@ -656,6 +657,7 @@ class ProgressEvent:
     external_thread_id: str
     task_text: str
     summary: str | None = None
+    completion: CompletionDetails | None = None
 
 
 class ProgressNotifier(Protocol):
