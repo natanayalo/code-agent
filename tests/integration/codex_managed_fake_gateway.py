@@ -83,7 +83,7 @@ def _events(*, run_probe: bool) -> str:
             "input_tokens": 10,
             "output_tokens": 5,
             "total_tokens": 15,
-            "input_tokens_details": {"cached_tokens": 0},
+            "input_tokens_details": {"cached_tokens": 4},
             "output_tokens_details": {"reasoning_tokens": 0},
         },
     }

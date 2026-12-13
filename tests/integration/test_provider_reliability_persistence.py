@@ -234,6 +234,15 @@ def _build_early_failure_state(
             "native_agent": {
                 "exit_code": 124,
                 "model_execution": model_exec.model_dump(mode="json"),
+                "usage_attempts": [
+                    {
+                        "attempt": 1,
+                        "input_tokens": 200,
+                        "cached_input_tokens": 100,
+                        "output_tokens": 12,
+                    },
+                    {"attempt": 2, "termination_reason": "timeout", "usage_available": False},
+                ],
             },
         },
     )
@@ -299,6 +308,9 @@ async def test_early_failure_persists_model_execution_identity(tmp_path: Path) -
         assert run.budget_usage is not None
         assert "native_agent" in run.budget_usage
         assert run.budget_usage["native_agent"]["model_execution"]["model"] == "gpt-5.6-luna"
+        stored_attempts = run.budget_usage["native_agent"]["usage_attempts"]
+        assert stored_attempts[0]["cached_input_tokens"] == 100
+        assert not stored_attempts[1]["usage_available"]
 
         identity, status = resolve_task_execution_identity(task, runs)
         assert status == "verified"

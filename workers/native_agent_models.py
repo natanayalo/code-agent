@@ -84,6 +84,7 @@ class NativeAgentRunRequest:
     worker_type: WorkerType | None = None
     normalizer: ProviderStreamNormalizer | None = field(default=None, hash=False, repr=False)
     run_id: str | None = None
+    observe_stdout: Callable[[str, str, int | None], str] | None = field(default=None, repr=False)
 
     # Phase 3 Hardening: The context replaces legacy booleans/dicts with a
     # trusted capability grant and a deterministic secret resolver.
