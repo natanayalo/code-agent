@@ -4,6 +4,8 @@ services:
   worker:
     environment:
       CODE_AGENT_CODEX_RUNTIME_MODE: native_agent
+      CODE_AGENT_CODEX_PLANNER_MODEL: ${CODE_AGENT_CODEX_PLANNER_MODEL:-gpt-6.2-sol}
+      CODE_AGENT_CODEX_PLANNER_REASONING_EFFORT: ${CODE_AGENT_CODEX_PLANNER_REASONING_EFFORT:-medium}
       CODE_AGENT_CODEX_MANAGED_LOGIN_DIR: ${CODE_AGENT_CODEX_MANAGED_LOGIN_DIR:?Set the dedicated Docker-daemon-visible Codex login directory}
       GH_TOKEN: ""
     volumes: !override

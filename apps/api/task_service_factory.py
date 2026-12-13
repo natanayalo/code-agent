@@ -563,6 +563,7 @@ def _setup_worker_profiles(
 
 def _build_brain_provider(
     *,
+    resolved_env: Mapping[str, str],
     enable_orchestrator_brain: bool,
     enable_improvement_llm_scoring: bool,
     codex_worker: CodexCliWorker,
@@ -573,9 +574,18 @@ def _build_brain_provider(
     fallback_planners: list[Worker] = [codex_worker]
     if openrouter_worker is not None:
         fallback_planners.append(openrouter_worker)
+    planner_configuration = {
+        "codex_model": resolved_env.get("CODE_AGENT_CODEX_PLANNER_MODEL", "").strip(),
+        "codex_reasoning_effort": resolved_env.get(
+            "CODE_AGENT_CODEX_PLANNER_REASONING_EFFORT", ""
+        ).strip(),
+    }
     return RuleBasedOrchestratorBrain(
         planner_worker=gemini_worker,
         fallback_planners=fallback_planners,
+        codex_planner_constraints={
+            key: value for key, value in planner_configuration.items() if value
+        },
     )
 
 
@@ -609,6 +619,7 @@ def build_task_service_from_env(
 
     worker_profiles = _setup_worker_profiles(resolved_env, gemini_worker, openrouter_worker)
     brain_provider = _build_brain_provider(
+        resolved_env=resolved_env,
         enable_orchestrator_brain=True,
         enable_improvement_llm_scoring=True,
         codex_worker=codex_worker,

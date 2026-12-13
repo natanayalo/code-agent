@@ -29,6 +29,17 @@ Managed Codex scouts write their final response to a dedicated file in the run's
 artifact directory. The checkout stays mounted read-only, and the task can
 write that response file without write access to the artifact directory.
 
+## Managed Codex workflow planner
+
+The managed Compose profile uses `gpt-6.2-sol` at `medium` effort to prepare the
+task brief, recommend a route, and decide whether the work should run as one
+task, be split, or wait for clarification. Set `CODE_AGENT_CODEX_PLANNER_MODEL`
+and `CODE_AGENT_CODEX_PLANNER_REASONING_EFFORT` to override those settings. Task
+execution, verification, and review resolve models from their own settings.
+
+Code Agent uses a single-run fallback when the task can proceed without a valid
+execution plan. Explicit worker and profile overrides use deterministic routing.
+
 ## Provider pre-dispatch diagnostics
 
 Before a worker is launched, the orchestrator evaluates the selected concrete

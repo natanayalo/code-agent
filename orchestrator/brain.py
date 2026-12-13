@@ -51,6 +51,7 @@ from workers.base import (
     WorkerResult,
     normalize_worker_profile_name,
 )
+from workers.codex_cli_worker import CodexCliWorker
 from workers.constants import DEFAULT_DISCOVERY_TIMEOUT_SECONDS
 
 logger = logging.getLogger(__name__)
@@ -623,9 +624,11 @@ class RuleBasedOrchestratorBrain:
         fallback_planners: list[Worker] | None = None,
         planner_profile: str = DEFAULT_ROUTE_PLANNER_PROFILE,
         planner_timeout_seconds: int = DEFAULT_ROUTE_BRAIN_TIMEOUT_SECONDS,
+        codex_planner_constraints: Mapping[str, str] | None = None,
     ) -> None:
         self.primary_planner = planner_worker
         self.fallback_planners = fallback_planners or []
+        self._codex_planner_constraints = dict(codex_planner_constraints or {})
         self.planner_profile = planner_profile.strip() or DEFAULT_ROUTE_PLANNER_PROFILE
         self.planner_timeout_seconds = (
             planner_timeout_seconds
@@ -640,6 +643,13 @@ class RuleBasedOrchestratorBrain:
             planners.append(self.primary_planner)
         planners.extend(self.fallback_planners)
         return planners
+
+    def _planning_request(self, worker: Worker, request: WorkerRequest) -> WorkerRequest:
+        if self._codex_planner_constraints and isinstance(worker, CodexCliWorker):
+            return request.model_copy(
+                update={"constraints": {**request.constraints, **self._codex_planner_constraints}}
+            )
+        return request
 
     async def score_improvement_suggestion(
         self,
@@ -961,7 +971,10 @@ class RuleBasedOrchestratorBrain:
                 async with asyncio.timeout(
                     DEFAULT_TASK_SPEC_BRAIN_TIMEOUT_SECONDS + DEFAULT_BRAIN_TIMEOUT_BUFFER_SECONDS
                 ):
-                    result = await worker.run(request, system_prompt=_TASK_SPEC_SYSTEM_PROMPT)
+                    result = await worker.run(
+                        self._planning_request(worker, request),
+                        system_prompt=_TASK_SPEC_SYSTEM_PROMPT,
+                    )
 
                 if result.status == "success":
                     break
@@ -1165,7 +1178,9 @@ class RuleBasedOrchestratorBrain:
                 async with asyncio.timeout(
                     self.planner_timeout_seconds + DEFAULT_BRAIN_TIMEOUT_BUFFER_SECONDS
                 ):
-                    result = await worker.run(request, system_prompt=_ROUTE_SYSTEM_PROMPT)
+                    result = await worker.run(
+                        self._planning_request(worker, request), system_prompt=_ROUTE_SYSTEM_PROMPT
+                    )
 
                 if result.status == "success":
                     break
@@ -1319,7 +1334,7 @@ class RuleBasedOrchestratorBrain:
                         self.planner_timeout_seconds + DEFAULT_BRAIN_TIMEOUT_BUFFER_SECONDS
                     ):
                         result = await worker.run(
-                            request,
+                            self._planning_request(worker, request),
                             system_prompt=_TASK_SPEC_SYSTEM_PROMPT + "\n\n" + _ROUTE_SYSTEM_PROMPT,
                         )
                     if result.status == "success":
