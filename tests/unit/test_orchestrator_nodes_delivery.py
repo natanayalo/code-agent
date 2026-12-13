@@ -432,7 +432,6 @@ async def test_run_deliver_result_resolves_broker_only_github_token(
     )
     store = MagicMock()
     store.get_record.return_value = record
-    store.get.return_value = "broker-token"
     metadata = {
         "delivery_mode": "draft_pr",
         "branch_name": "qa/evidence",
@@ -459,7 +458,7 @@ async def test_run_deliver_result_resolves_broker_only_github_token(
 
     assert res["timeline_events"][0].event_type == TimelineEventType.DELIVERY_COMPLETED
     assert capture_mock.call_args.args[2] == "broker-token"
-    store.get.assert_called_once_with(secret_ref_name, task_id="task-123")
+    store.get_record.assert_called_once_with(secret_ref_name, task_id="task-123")
 
 
 @pytest.mark.asyncio
@@ -540,6 +539,53 @@ async def test_broker_token_ignores_non_git_push_secret(monkeypatch) -> None:
         return_value=store,
     ):
         assert _resolve_broker_github_token(state, MagicMock()) is None
+
+
+def test_broker_token_resolves_registered_source_key_via_secret_registry(monkeypatch) -> None:
+    from sandbox.secrets import (
+        RegisteredSecretDefinition,
+        SecretRegistry,
+        SecretSource,
+    )
+
+    monkeypatch.delenv("GH_TOKEN", raising=False)
+    monkeypatch.delenv("GITHUB_TOKEN", raising=False)
+    registry = SecretRegistry(
+        [
+            RegisteredSecretDefinition(
+                name="custom_repo_pat",
+                source=SecretSource.SECRET_STORE,
+                source_key="CUSTOM_REPO_PAT_KEY",
+                required_scope=SecretScope.GIT_PUSH,
+                exposure_policy=SecretExposurePolicy.BROKER_ONLY,
+            )
+        ]
+    )
+    store = MagicMock()
+    record = EphemeralSecretRecord(
+        handle_id="CUSTOM_REPO_PAT_KEY",
+        task_id="task-123",
+        value="delivery-source-key-token",
+        required_scope=SecretScope.GIT_PUSH,
+        exposure_policy=SecretExposurePolicy.BROKER_ONLY,
+    )
+    store.get_record.side_effect = lambda key, *, task_id=None: (
+        record if key == "CUSTOM_REPO_PAT_KEY" and task_id == "task-123" else None
+    )
+    state = _delivery_state(
+        delivery_mode="draft_pr",
+        secret_refs=[{"name": "custom_repo_pat"}],
+    )
+
+    with patch(
+        "sandbox.ephemeral_store_postgres.SessionFactoryEphemeralSecretStore",
+        return_value=store,
+    ):
+        assert (
+            _resolve_broker_github_token(state, MagicMock(), secret_registry=registry)
+            == "delivery-source-key-token"
+        )
+    store.get_record.assert_called_once_with("CUSTOM_REPO_PAT_KEY", task_id="task-123")
 
 
 @pytest.mark.asyncio

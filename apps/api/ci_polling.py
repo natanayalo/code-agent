@@ -19,6 +19,7 @@ from db.enums import WorkerRunStatus
 from db.models import WorkerRun
 from orchestrator.execution import TaskExecutionService
 from orchestrator.execution_types import DeliveryKey, SubmissionSession, TaskSubmission
+from orchestrator.github_credentials import resolve_repository_github_token
 from orchestrator.github_repo import github_repo_spec_from_url
 from orchestrator.github_reviews import (
     fetch_repo_owner,
@@ -148,6 +149,7 @@ class CIPollingScheduler:
                         "task_id": run.task_id,
                         "repo_url": run.task.repo_url if run.task else None,
                         "secrets": run.task.secrets if run.task else None,
+                        "secret_refs": run.task.secret_refs if run.task else None,
                         "delivery_metadata": run.delivery_metadata,
                     }
                 )
@@ -182,6 +184,7 @@ class CIPollingScheduler:
                         "task_id": run.task_id,
                         "repo_url": run.task.repo_url if run.task else None,
                         "secrets": run.task.secrets if run.task else None,
+                        "secret_refs": run.task.secret_refs if run.task else None,
                         "delivery_metadata": run.delivery_metadata,
                     }
                 )
@@ -244,13 +247,7 @@ class CIPollingScheduler:
             )
             return
 
-        task_secrets = run_info.get("secrets") or {}
-        gh_token = (
-            task_secrets.get("GH_TOKEN")
-            or task_secrets.get("GITHUB_TOKEN")
-            or os.environ.get("GH_TOKEN")
-            or os.environ.get("GITHUB_TOKEN")
-        )
+        gh_token = self._github_token(run_info)
         if not gh_token:
             logger.warning("CIPollingScheduler: GH_TOKEN missing")
             return
@@ -306,13 +303,7 @@ class CIPollingScheduler:
         if not repo_spec:
             return
 
-        task_secrets = run_info.get("secrets") or {}
-        gh_token = (
-            task_secrets.get("GH_TOKEN")
-            or task_secrets.get("GITHUB_TOKEN")
-            or os.environ.get("GH_TOKEN")
-            or os.environ.get("GITHUB_TOKEN")
-        )
+        gh_token = self._github_token(run_info)
         if not gh_token:
             return
 
@@ -334,6 +325,25 @@ class CIPollingScheduler:
             run_info,
             repo_spec,
             gh_token,
+        )
+
+    def _github_token(self, run_info: dict[str, Any]) -> str | None:
+        from sandbox.ephemeral_store_postgres import SessionFactoryEphemeralSecretStore
+        from sandbox.secrets import SecretRegistry
+
+        store = (
+            SessionFactoryEphemeralSecretStore(self.session_factory)
+            if self.session_factory is not None
+            else None
+        )
+        raw_registry = getattr(self.task_service, "secret_registry", None)
+        secret_registry = raw_registry if isinstance(raw_registry, SecretRegistry) else None
+        return resolve_repository_github_token(
+            task_id=str(run_info.get("task_id") or ""),
+            task_secrets=run_info.get("secrets"),
+            secret_refs=run_info.get("secret_refs"),
+            secret_store=store,
+            secret_registry=secret_registry,
         )
 
     def _update_run_ci_metadata(

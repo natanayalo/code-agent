@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import os
 import subprocess
 from collections.abc import Awaitable, Callable
 from pathlib import Path, PurePosixPath
@@ -17,6 +16,7 @@ from apps.observability import (
 )
 from db.enums import TimelineEventType, WorkerRunStatus
 from orchestrator.acceptance import verification_rejection
+from orchestrator.github_credentials import resolve_repository_github_token
 from orchestrator.github_delivery import (
     capture_delivery_metadata,
     publish_draft_pr_from_workspace,
@@ -110,16 +110,6 @@ def _delivery_failure_response(
             payload={**(payload or {}), "failure_kind": failure_kind},
         ),
     }
-
-
-def _delivery_github_token(state: OrchestratorState) -> str | None:
-    task_secrets = state.task.secrets or {}
-    return (
-        task_secrets.get("GH_TOKEN")
-        or task_secrets.get("GITHUB_TOKEN")
-        or os.environ.get("GH_TOKEN")
-        or os.environ.get("GITHUB_TOKEN")
-    )
 
 
 def _validated_delivery_branch(
@@ -336,33 +326,19 @@ async def _delivery_success_response(
 def _resolve_broker_github_token(
     state: OrchestratorState,
     session_factory: Any | None,
+    secret_registry: Any | None = None,
 ) -> str | None:
     """Resolve the task's broker-only GitHub token without sandbox exposure."""
-    token = _delivery_github_token(state)
-    if token or session_factory is None:
-        return token
-
     from sandbox.ephemeral_store_postgres import SessionFactoryEphemeralSecretStore
-    from sandbox.secrets import SecretExposurePolicy, SecretRegistry, SecretScope
 
-    store = SessionFactoryEphemeralSecretStore(session_factory)
-    registry = SecretRegistry(ephemeral_store=store, task_id=state.task.task_id)
-    for ref in state.task.secret_refs or ():
-        try:
-            definition = registry.get(ref.name)
-            if (
-                definition is None
-                or definition.exposure_policy != SecretExposurePolicy.BROKER_ONLY
-                or definition.required_scope != SecretScope.GIT_PUSH
-            ):
-                continue
-            token = store.get(ref.name, task_id=state.task.task_id)
-        except Exception:
-            logger.debug("Failed to resolve broker-only delivery credential", exc_info=True)
-            continue
-        if token:
-            return token
-    return None
+    store = SessionFactoryEphemeralSecretStore(session_factory) if session_factory else None
+    return resolve_repository_github_token(
+        task_id=state.task.task_id,
+        task_secrets=state.task.secrets,
+        secret_refs=state.task.secret_refs,
+        secret_store=store,
+        secret_registry=secret_registry,
+    )
 
 
 def _delivery_files_to_stage(state: OrchestratorState) -> tuple[list[str], str | None]:
@@ -473,6 +449,8 @@ def _run_broker_git_commands(
 async def _run_deliver_result(
     state_input: OrchestratorState,
     session_factory: Any | None = None,
+    *,
+    secret_registry: Any | None = None,
 ) -> dict[str, Any]:
     state = _ensure_state(state_input)
 
@@ -507,7 +485,11 @@ async def _run_deliver_result(
     ):
         _log_delivery_start(state)
 
-        gh_token = _resolve_broker_github_token(state, session_factory)
+        gh_token = _resolve_broker_github_token(
+            state,
+            session_factory,
+            secret_registry=secret_registry,
+        )
 
         token_failure = _draft_pr_token_failure(state, gh_token)
         if token_failure is not None:
@@ -576,11 +558,13 @@ async def _run_deliver_result(
 
 def build_deliver_result_node(
     session_factory: Any | None = None,
+    *,
+    secret_registry: Any | None = None,
 ) -> Callable[[OrchestratorState], Awaitable[dict[str, Any]]]:
     """Factory for the delivery node."""
     import functools
 
-    return functools.partial(
-        _run_deliver_result,
-        session_factory=session_factory,
-    )
+    kwargs: dict[str, Any] = {"session_factory": session_factory}
+    if secret_registry is not None:
+        kwargs["secret_registry"] = secret_registry
+    return functools.partial(_run_deliver_result, **kwargs)

@@ -89,7 +89,12 @@ def test_get_pending_runs(session_factory, sample_user_and_session):
     scheduler = CIPollingScheduler(task_service, config)
 
     with session_factory() as session:
-        t = Task(session_id=conv.id, task_text="Task text", repo_url="https://github.com/org/repo")
+        t = Task(
+            session_id=conv.id,
+            task_text="Task text",
+            repo_url="https://github.com/org/repo",
+            secret_refs=[{"name": "ephem_github"}],
+        )
         session.add(t)
         session.flush()
 
@@ -131,6 +136,9 @@ def test_get_pending_runs(session_factory, sample_user_and_session):
     pending = scheduler._get_pending_runs()
     assert len(pending) == 1
     assert pending[0]["delivery_metadata"]["branch_name"] == "feat-1"
+    assert pending[0]["secret_refs"] == [{"name": "ephem_github"}]
+    reviews = scheduler._get_review_comment_runs()
+    assert reviews[0]["secret_refs"] == [{"name": "ephem_github"}]
 
 
 def test_get_pr_checks():
@@ -378,6 +386,124 @@ def test_poll_run_missing_gh_token(monkeypatch):
         },
     }
     scheduler._poll_run(run_info)
+
+
+def test_ci_and_review_polling_use_broker_only_github_reference(monkeypatch):
+    monkeypatch.delenv("GH_TOKEN", raising=False)
+    monkeypatch.delenv("GITHUB_TOKEN", raising=False)
+    task_service = MagicMock()
+    task_service.session_factory = MagicMock()
+    scheduler = CIPollingScheduler(
+        task_service,
+        SystemConfig(default_image="img", workspace_root="/tmp", ci_polling_enabled=True),
+    )
+    from sandbox.secrets import EphemeralSecretRecord, SecretExposurePolicy, SecretScope
+
+    record = EphemeralSecretRecord(
+        handle_id="ephem_token",
+        task_id="task-1",
+        value="broker-token",
+        required_scope=SecretScope.GIT_PUSH,
+        exposure_policy=SecretExposurePolicy.BROKER_ONLY,
+    )
+    store = MagicMock()
+    store.get_record.return_value = record
+    run_info = {
+        "run_id": "run-1",
+        "task_id": "task-1",
+        "repo_url": "https://github.com/org/repo",
+        "secret_refs": [{"name": "ephem_token"}],
+        "secrets": {},
+        "delivery_metadata": {"branch_name": "feature", "head_sha": "sha", "pr_number": 7},
+    }
+    with (
+        patch(
+            "sandbox.ephemeral_store_postgres.SessionFactoryEphemeralSecretStore",
+            return_value=store,
+        ),
+        patch.object(scheduler, "_get_pr_checks", return_value=[]) as checks,
+        patch.object(scheduler, "_update_run_ci_metadata"),
+        patch("apps.api.ci_polling.fetch_repo_owner", return_value="owner"),
+        patch("apps.api.ci_polling.poll_review_comments") as review,
+        patch("apps.api.ci_polling.process_review_comment_replies"),
+    ):
+        scheduler._poll_ci_run(run_info)
+        scheduler._poll_review_comments_for_run(run_info, owner_cache={})
+
+    assert checks.call_args.args[3]["GH_TOKEN"] == "broker-token"
+    assert review.call_args.args[5] == "broker-token"
+    assert store.get_record.call_count == 2
+
+
+def test_ci_and_review_polling_forward_configured_secret_registry(monkeypatch):
+    from sandbox.secrets import (
+        EphemeralSecretRecord,
+        RegisteredSecretDefinition,
+        SecretExposurePolicy,
+        SecretRegistry,
+        SecretScope,
+        SecretSource,
+    )
+
+    monkeypatch.delenv("GH_TOKEN", raising=False)
+    monkeypatch.delenv("GITHUB_TOKEN", raising=False)
+    task_service = MagicMock()
+    task_service.session_factory = MagicMock()
+    task_service.secret_registry = SecretRegistry(
+        [
+            RegisteredSecretDefinition(
+                name="custom_repo_pat",
+                source=SecretSource.SECRET_STORE,
+                source_key="CUSTOM_REPO_PAT_KEY",
+                required_scope=SecretScope.GIT_PUSH,
+                exposure_policy=SecretExposurePolicy.BROKER_ONLY,
+            )
+        ]
+    )
+    scheduler = CIPollingScheduler(
+        task_service,
+        SystemConfig(default_image="img", workspace_root="/tmp", ci_polling_enabled=True),
+    )
+
+    record = EphemeralSecretRecord(
+        handle_id="CUSTOM_REPO_PAT_KEY",
+        task_id="task-1",
+        value="registry-source-key-token",
+        required_scope=SecretScope.GIT_PUSH,
+        exposure_policy=SecretExposurePolicy.BROKER_ONLY,
+    )
+    store = MagicMock()
+    store.get_record.side_effect = lambda key, *, task_id=None: (
+        record if key == "CUSTOM_REPO_PAT_KEY" and task_id == "task-1" else None
+    )
+    run_info = {
+        "run_id": "run-1",
+        "task_id": "task-1",
+        "repo_url": "https://github.com/org/repo",
+        "secret_refs": [{"name": "custom_repo_pat"}],
+        "secrets": {},
+        "delivery_metadata": {"branch_name": "feature", "head_sha": "sha", "pr_number": 7},
+    }
+    with (
+        patch(
+            "sandbox.ephemeral_store_postgres.SessionFactoryEphemeralSecretStore",
+            return_value=store,
+        ),
+        patch.object(scheduler, "_get_pr_checks", return_value=[]) as checks,
+        patch.object(scheduler, "_update_run_ci_metadata"),
+        patch("apps.api.ci_polling.fetch_repo_owner", return_value="owner"),
+        patch("apps.api.ci_polling.poll_review_comments") as review,
+        patch("apps.api.ci_polling.process_review_comment_replies"),
+    ):
+        scheduler._poll_ci_run(run_info)
+        scheduler._poll_review_comments_for_run(run_info, owner_cache={})
+
+    assert checks.call_args.args[3]["GH_TOKEN"] == "registry-source-key-token"
+    assert review.call_args.args[5] == "registry-source-key-token"
+    assert [c.args[0] for c in store.get_record.call_args_list] == [
+        "CUSTOM_REPO_PAT_KEY",
+        "CUSTOM_REPO_PAT_KEY",
+    ]
 
 
 def test_poll_run_invalid_fields_or_repo_spec(monkeypatch):

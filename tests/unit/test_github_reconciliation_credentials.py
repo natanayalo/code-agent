@@ -53,3 +53,49 @@ def test_duplicate_credentials_are_not_retried(monkeypatch, caplog):
         assert _fetch_current_pull_request("https://github.com/owner/repo", 1, "same-token") is None
     assert fetch.call_count == 1
     assert "same-token" not in caplog.text
+
+
+def test_reconciliation_forwards_configured_secret_registry(monkeypatch):
+    from sandbox.secrets import (
+        RegisteredSecretDefinition,
+        SecretRegistry,
+        SecretSource,
+    )
+
+    monkeypatch.delenv("GH_TOKEN", raising=False)
+    monkeypatch.delenv("GITHUB_TOKEN", raising=False)
+    registry = SecretRegistry(
+        [
+            RegisteredSecretDefinition(
+                name="custom_repo_pat",
+                source=SecretSource.SECRET_STORE,
+                source_key="CUSTOM_REPO_PAT_KEY",
+                required_scope=SecretScope.GIT_PUSH,
+                exposure_policy=SecretExposurePolicy.BROKER_ONLY,
+            )
+        ]
+    )
+    task = MagicMock()
+    task.id = "matched-task"
+    task.secrets = {}
+    task.secret_refs = [{"name": "custom_repo_pat"}]
+    record = EphemeralSecretRecord(
+        handle_id="CUSTOM_REPO_PAT_KEY",
+        task_id=task.id,
+        value="reconcile-source-key-token",
+        required_scope=SecretScope.GIT_PUSH,
+        exposure_policy=SecretExposurePolicy.BROKER_ONLY,
+    )
+    store = MagicMock()
+    store.get_record.side_effect = lambda key, *, task_id=None: (
+        record if key == "CUSTOM_REPO_PAT_KEY" and task_id == "matched-task" else None
+    )
+    with patch(
+        "orchestrator.github_delivery_reconciliation.PostgresEphemeralSecretStore",
+        return_value=store,
+    ):
+        assert (
+            _task_github_token(MagicMock(), task, secret_registry=registry)
+            == "reconcile-source-key-token"
+        )
+    store.get_record.assert_called_once_with("CUSTOM_REPO_PAT_KEY", task_id="matched-task")

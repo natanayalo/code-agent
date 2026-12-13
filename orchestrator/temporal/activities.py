@@ -874,6 +874,7 @@ class TaskExecutionActivities:
             build_provision_workspace_node(
                 workspace_manager=self.service.workspace_manager,
                 session_factory=self.service.session_factory,
+                secret_registry=getattr(self.service, "secret_registry", DEFAULT_SECRET_REGISTRY),
             )
             if self.service.workspace_manager
             else None
@@ -905,7 +906,10 @@ class TaskExecutionActivities:
             orchestrator_brain=self.service.orchestrator_brain,
         )
         self.review_result_node = build_review_result_node(self.service.worker)
-        self.deliver_result_node = build_deliver_result_node(self.service.session_factory)
+        self.deliver_result_node = build_deliver_result_node(
+            self.service.session_factory,
+            secret_registry=getattr(self.service, "secret_registry", DEFAULT_SECRET_REGISTRY),
+        )
         self.persist_memory_node = (
             build_persist_memory_node(self.service.session_factory)
             if self.service.session_factory
