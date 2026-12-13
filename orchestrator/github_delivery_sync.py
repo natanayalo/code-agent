@@ -452,6 +452,7 @@ def _sync_matched_delivery(
     branch_name: str | None,
     worker_run: WorkerRun,
     task: Task,
+    secret_registry: Any | None = None,
 ) -> tuple[bool, str, bool, str | None, str | None, str | None]:
     """Reconcile a matched delivery, retaining claims until its state is safe to apply."""
     is_pending = existing is not None and existing.task_id is None
@@ -466,6 +467,7 @@ def _sync_matched_delivery(
             worker_run.delivery_metadata or {},
             session,
             task,
+            secret_registry=secret_registry,
         )
         if verification_status:
             detail = (
@@ -560,6 +562,10 @@ def handle_delivery_sync(
             logger.info("GitHub delivery awaiting persisted worker metadata")
             return _sync_result("pending", None, None, "Redeliver after worker metadata persists.")
 
+        from sandbox.secrets import SecretRegistry
+
+        raw_registry = getattr(task_service, "secret_registry", None)
+        secret_registry = raw_registry if isinstance(raw_registry, SecretRegistry) else None
         return _sync_matched_delivery(
             session=session,
             delivery_repo=delivery_repo,
@@ -574,4 +580,5 @@ def handle_delivery_sync(
             branch_name=branch_name,
             worker_run=worker_run,
             task=task,
+            secret_registry=secret_registry,
         )

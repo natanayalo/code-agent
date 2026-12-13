@@ -16,11 +16,17 @@ from db.models import Task
 from orchestrator.github_credentials import resolve_repository_github_token
 from orchestrator.github_repo import github_repo_spec_from_url
 from sandbox.ephemeral_store_postgres import PostgresEphemeralSecretStore
+from sandbox.secrets import SecretRegistry
 
 logger = logging.getLogger(__name__)
 
 
-def _task_github_token(session: Session, task: Task) -> str | None:
+def _task_github_token(
+    session: Session,
+    task: Task,
+    *,
+    secret_registry: SecretRegistry | None = None,
+) -> str | None:
     """Use only the matched task's delivery credentials and configured API token."""
     store = PostgresEphemeralSecretStore(session)
     return resolve_repository_github_token(
@@ -28,6 +34,7 @@ def _task_github_token(session: Session, task: Task) -> str | None:
         task_secrets=task.secrets,
         secret_refs=task.secret_refs,
         secret_store=store,
+        secret_registry=secret_registry,
     )
 
 
@@ -91,6 +98,8 @@ def _prepare_pending_pr_payload(
     meta: dict[str, Any],
     session: Session,
     task: Task,
+    *,
+    secret_registry: SecretRegistry | None = None,
 ) -> tuple[dict[str, Any] | None, bool, str | None]:
     """Verify pending head changes when stored timestamps cannot order them."""
     pr = payload.get("pull_request") or {}
@@ -102,7 +111,11 @@ def _prepare_pending_pr_payload(
         return payload, False, None
 
     snapshot = (
-        _fetch_current_pull_request(repo_url, pr_number, _task_github_token(session, task))
+        _fetch_current_pull_request(
+            repo_url,
+            pr_number,
+            _task_github_token(session, task, secret_registry=secret_registry),
+        )
         if pr_number
         else None
     )

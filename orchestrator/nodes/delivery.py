@@ -326,6 +326,7 @@ async def _delivery_success_response(
 def _resolve_broker_github_token(
     state: OrchestratorState,
     session_factory: Any | None,
+    secret_registry: Any | None = None,
 ) -> str | None:
     """Resolve the task's broker-only GitHub token without sandbox exposure."""
     from sandbox.ephemeral_store_postgres import SessionFactoryEphemeralSecretStore
@@ -336,6 +337,7 @@ def _resolve_broker_github_token(
         task_secrets=state.task.secrets,
         secret_refs=state.task.secret_refs,
         secret_store=store,
+        secret_registry=secret_registry,
     )
 
 
@@ -447,6 +449,8 @@ def _run_broker_git_commands(
 async def _run_deliver_result(
     state_input: OrchestratorState,
     session_factory: Any | None = None,
+    *,
+    secret_registry: Any | None = None,
 ) -> dict[str, Any]:
     state = _ensure_state(state_input)
 
@@ -481,7 +485,11 @@ async def _run_deliver_result(
     ):
         _log_delivery_start(state)
 
-        gh_token = _resolve_broker_github_token(state, session_factory)
+        gh_token = _resolve_broker_github_token(
+            state,
+            session_factory,
+            secret_registry=secret_registry,
+        )
 
         token_failure = _draft_pr_token_failure(state, gh_token)
         if token_failure is not None:
@@ -550,11 +558,13 @@ async def _run_deliver_result(
 
 def build_deliver_result_node(
     session_factory: Any | None = None,
+    *,
+    secret_registry: Any | None = None,
 ) -> Callable[[OrchestratorState], Awaitable[dict[str, Any]]]:
     """Factory for the delivery node."""
     import functools
 
-    return functools.partial(
-        _run_deliver_result,
-        session_factory=session_factory,
-    )
+    kwargs: dict[str, Any] = {"session_factory": session_factory}
+    if secret_registry is not None:
+        kwargs["secret_registry"] = secret_registry
+    return functools.partial(_run_deliver_result, **kwargs)

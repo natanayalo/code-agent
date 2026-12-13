@@ -541,6 +541,53 @@ async def test_broker_token_ignores_non_git_push_secret(monkeypatch) -> None:
         assert _resolve_broker_github_token(state, MagicMock()) is None
 
 
+def test_broker_token_resolves_registered_source_key_via_secret_registry(monkeypatch) -> None:
+    from sandbox.secrets import (
+        RegisteredSecretDefinition,
+        SecretRegistry,
+        SecretSource,
+    )
+
+    monkeypatch.delenv("GH_TOKEN", raising=False)
+    monkeypatch.delenv("GITHUB_TOKEN", raising=False)
+    registry = SecretRegistry(
+        [
+            RegisteredSecretDefinition(
+                name="custom_repo_pat",
+                source=SecretSource.SECRET_STORE,
+                source_key="CUSTOM_REPO_PAT_KEY",
+                required_scope=SecretScope.GIT_PUSH,
+                exposure_policy=SecretExposurePolicy.BROKER_ONLY,
+            )
+        ]
+    )
+    store = MagicMock()
+    record = EphemeralSecretRecord(
+        handle_id="CUSTOM_REPO_PAT_KEY",
+        task_id="task-123",
+        value="delivery-source-key-token",
+        required_scope=SecretScope.GIT_PUSH,
+        exposure_policy=SecretExposurePolicy.BROKER_ONLY,
+    )
+    store.get_record.side_effect = lambda key, *, task_id=None: (
+        record if key == "CUSTOM_REPO_PAT_KEY" and task_id == "task-123" else None
+    )
+    state = _delivery_state(
+        delivery_mode="draft_pr",
+        secret_refs=[{"name": "custom_repo_pat"}],
+    )
+
+    with patch(
+        "sandbox.ephemeral_store_postgres.SessionFactoryEphemeralSecretStore",
+        return_value=store,
+    ):
+        assert (
+            _resolve_broker_github_token(state, MagicMock(), secret_registry=registry)
+            == "delivery-source-key-token"
+        )
+    store.get_record.assert_called_once_with("CUSTOM_REPO_PAT_KEY", task_id="task-123")
+
+
 @pytest.mark.asyncio
 async def test_existing_draft_pr_does_not_bypass_current_broker_push(
     broker_workspace,

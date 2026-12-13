@@ -199,6 +199,8 @@ def _run_provision_workspace(
     state_input: OrchestratorState,
     workspace_manager: WorkspaceManager,
     session_factory: Any | None = None,
+    *,
+    secret_registry: Any | None = None,
 ) -> dict[str, Any]:
     state = _ensure_state(state_input)
 
@@ -224,7 +226,11 @@ def _run_provision_workspace(
 
     from orchestrator.nodes.delivery import _resolve_broker_github_token
 
-    git_token = _resolve_broker_github_token(state, session_factory)
+    git_token = _resolve_broker_github_token(
+        state,
+        session_factory,
+        secret_registry=secret_registry,
+    )
 
     handle = workspace_manager.create_workspace(
         WorkspaceRequest(
@@ -259,15 +265,19 @@ def _run_provision_workspace(
 def build_provision_workspace_node(
     workspace_manager: WorkspaceManager,
     session_factory: Any | None = None,
+    *,
+    secret_registry: Any | None = None,
 ) -> Callable[[OrchestratorState], dict[str, Any]]:
     """Create a node that ensures a workspace is provisioned for the current attempt."""
     import functools
 
-    return functools.partial(
-        _run_provision_workspace,
-        workspace_manager=workspace_manager,
-        session_factory=session_factory,
-    )
+    kwargs: dict[str, Any] = {
+        "workspace_manager": workspace_manager,
+        "session_factory": session_factory,
+    }
+    if secret_registry is not None:
+        kwargs["secret_registry"] = secret_registry
+    return functools.partial(_run_provision_workspace, **kwargs)
 
 
 async def _execute_setup_command(

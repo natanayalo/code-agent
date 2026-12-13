@@ -329,17 +329,21 @@ class CIPollingScheduler:
 
     def _github_token(self, run_info: dict[str, Any]) -> str | None:
         from sandbox.ephemeral_store_postgres import SessionFactoryEphemeralSecretStore
+        from sandbox.secrets import SecretRegistry
 
         store = (
             SessionFactoryEphemeralSecretStore(self.session_factory)
             if self.session_factory is not None
             else None
         )
+        raw_registry = getattr(self.task_service, "secret_registry", None)
+        secret_registry = raw_registry if isinstance(raw_registry, SecretRegistry) else None
         return resolve_repository_github_token(
             task_id=str(run_info.get("task_id") or ""),
             task_secrets=run_info.get("secrets"),
             secret_refs=run_info.get("secret_refs"),
             secret_store=store,
+            secret_registry=secret_registry,
         )
 
     def _update_run_ci_metadata(
