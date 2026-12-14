@@ -1,17 +1,19 @@
 # Status
 
-Planning snapshot **2026-12-10**. This records repository capabilities, tracked
+Planning snapshot **2026-12-14**. This records repository capabilities, tracked
 work, and dated deployment evidence.
 
 ## Current phase
 
 **Phase 4A — Temporal stabilization and measured reliability.**
-**M31 — Proactive Operations and Safe Scheduled Work** is the only active
-milestone. M25.6, M26, M28, M28.5, M29, and M30 are complete.
+**M31 — Proactive Operations and Safe Scheduled Work** and **M32-6 — Codex-only
+pilot and Hermes confirmed-write integration** are complete and verified live.
+M25.6, M26, M28, M28.5, M29, M30, and M32 are complete.
 
-**M32 — Code Agent Bridge** has a verified read-only deployment for Hermes
-`local_private`. The [ordered bridge plan](m32_code_agent_bridge.md) defines
-the separate M32-6 gates for confirmed writes and worker activation.
+**M32 — Code Agent Bridge** is live for Hermes `local_private` with confirmed
+writes (`tasks:read`, `tasks:submit`, `tasks:cancel`), backed by the Codex-only
+M32-6 worker stack (`gpt-6-luna` native-agent execution) described in the
+[ordered bridge plan](m32_code_agent_bridge.md).
 
 M31 already includes the qualified Temporal compatibility baseline, weekly
 read-only dependency reviews and management API, read-only operations dashboard,
@@ -25,14 +27,20 @@ The remaining work is below.
 - authenticated API, generic webhook, Telegram, and GitHub-native task intake
 - Temporal-owned lifecycle, transactional command outbox, retries, cancellation,
   human waits, recovery, and replay controls
-- TaskSpec routing with manual overrides; Codex and Antigravity native workers
-  and opt-in OpenRouter execution in isolated Docker workspaces
+- TaskSpec routing with manual overrides and stage-routed Codex effort (`medium`
+  for scout/investigation/review, `high` for coding); native Codex and
+  Antigravity workers and opt-in OpenRouter execution in isolated Docker
+  workspaces
 - sequential task DAGs and opt-in bounded two-node read-only fan-out
-- verification, independent review, bounded repair, draft-PR delivery, and
-  review-comment repair with retained evidence
+- verification, independent review, bounded `medium`-finding review auto-repair,
+  offline native `post_run_lint`, REST GitHub CI polling and bounded branch CI
+  repair, draft-PR delivery, and review-comment repair with retained evidence
+- broker-side GitHub credential resolution supporting optional GitHub App
+  installation-token minting alongside task-scoped and environment tokens
 - skeptical personal/project memory, compact session state, full-text retrieval,
   versioned ContextEnvelope inspection, and opt-in AgentEvent capture
-- dashboard task controls, timelines, artifacts, memory, traces, readiness,
+- dashboard decision summaries with collapsed debug internals, streamlined idea
+  inbox, task controls, timelines, artifacts, memory, traces, readiness,
   operational alerts, scheduled-run history, and synchronized PR/CI state
 - offline provider reliability advisory and robustness reports; all four
   canonical task-class/mode cells met the sample floor at M29 closeout
@@ -99,27 +107,35 @@ Code Agent.
 | 3 | M32-3: Attributed task commands | Complete ([PR #496](https://github.com/natanayalo/code-agent/pull/496)) | Atomic, attributed (`created_by_client_id`), idempotent scout/coding submissions (`POST /bridge/tasks`) and own-client cancellation (`POST /bridge/tasks/{task_id}/cancel`). |
 | 4 | M32-4: MCP facade | Complete ([PR #497](https://github.com/natanayalo/code-agent/pull/497)) | Four scope-filtered tools (`list_tasks`, `get_task`, `submit_task`, `cancel_task`) over authenticated stateless Streamable HTTP `/mcp` with JSON responses, Host/Origin checks, and pinned-client tests. |
 | 5 | M32-5: Hermes read-only integration | Complete and verified live on 2026-12-10 | The internal bridge connects only `hermes-local` and the Code Agent API. The `hermes-assistant` token grants `tasks:read` for `dummy`, and MCP exposes `list_tasks` and `get_task`. [Code Agent PR #498](https://github.com/natanayalo/code-agent/pull/498), [Hermes bridge PR #33](https://github.com/natanayalo/hermes-local/pull/33), [boundary verifier PR #34](https://github.com/natanayalo/hermes-local/pull/34), [image pin PR #35](https://github.com/natanayalo/hermes-local/pull/35). |
-| 6 | M32-6: Confirmed write activation | Planned and approval-gated | Approve target repositories and a worker provider, complete remaining worker/sandbox checks, and require confirmation for every submit or cancel. Execution approvals stay in Code Agent. |
+| 6 | M32-6: Confirmed write activation | Complete and verified live on 2026-12-14 | Codex-only pilot worker (`docker-compose.codex-only.yml` + `docker-compose.codex-managed.yml`) active with Hermes confirmed writes (`natanayalo/hermes-local#37`, `verify_boundary.py --code-agent-bridge` PASS) and eight merged Phase 5 quality/delivery PRs (`#518`, `#519`, `#520`, `#523`, `#524`, `#525`, `#526`, `#527`). |
 
-M32-5 live verification on 2026-12-10:
+M32-5 and M32-6 live verification:
 
-- API, Postgres, and Temporal passed Stage 1 checks. Execution readiness
-  returned HTTP 503 because the worker and dispatcher were intentionally off.
-- The private Telegram chat returned the synthetic failed task, denied an
-  ungranted repo, and refused cancellation. The API applied the Jerusalem
-  date filter correctly. The model mislabeled a UTC timestamp as local time
-  and gave an inaccurate explanation for the harmless nil-UUID cancellation test.
-- The revoked token returned HTTP 401 on the first request after rotation.
-  The replacement returned MCP HTTP 200 with the same read-only grants and
-  expiry. Docker boundaries and the 22-container preservation receipt passed
-  after the reload. The receipt is stored locally as
-  `artifacts/m2-preservation-post-hermes-2026-12-10.json`.
+- **2026-12-10 (M32-5 read-only baseline):** API, Postgres, and Temporal passed
+  Stage 1 checks with the worker intentionally off (`503` execution readiness).
+  The private Telegram chat enforced repo grants and Jerusalem date filters, and
+  token rotation + 22-container preservation passed (`artifacts/m2-preservation-post-hermes-2026-12-10.json`).
+- **2026-12-14 (M32-6 confirmed writes & Phase 3–6 sprint):**
+  - Stage-routed Codex execution (`medium` for scout/investigation/review, `high`
+    for coding; verifier mapped to `review` in [PR #518](https://github.com/natanayalo/code-agent/pull/518))
+    and M29 watchdog wall-clock cutoff fix ([PR #520](https://github.com/natanayalo/code-agent/pull/520)) merged.
+  - Hermes confirmed-write MCP bridge ([Hermes PR #37](https://github.com/natanayalo/hermes-local/pull/37))
+    and dashboard decision-summary / idea-inbox streamlining deployed (legacy
+    markdown scout fallback removed in Phase 6 after verifying 0 legacy rows in
+    PostgreSQL).
+  - Global repo-agnostic quality and delivery upgrades merged: bounded `medium`
+    review auto-repair ([PR #523](https://github.com/natanayalo/code-agent/pull/523)),
+    direct GitHub REST CI polling without `gh` CLI ([PR #524](https://github.com/natanayalo/code-agent/pull/524)),
+    native offline `post_run_lint` ([PR #525](https://github.com/natanayalo/code-agent/pull/525)),
+    2-attempt capped Draft PR branch CI repair ([PR #526](https://github.com/natanayalo/code-agent/pull/526)),
+    and broker-side GitHub App installation-token minting ([PR #519](https://github.com/natanayalo/code-agent/pull/519),
+    [PR #527](https://github.com/natanayalo/code-agent/pull/527)).
 
 ### Maintenance and approval lane
 
 | Item | Status | Next action |
 | --- | --- | --- |
-| [Security closeout, PR #430](https://github.com/natanayalo/code-agent/pull/430) | Closed and splits merged | PRs #479–#486 superseded PR #430. Remaining provider and worker/sandbox checks in [M2 closeout](security/m2-closeout.md) gate M32-6. |
+| [Security closeout, PR #430](https://github.com/natanayalo/code-agent/pull/430) | Closed and splits merged | PRs #479–#486 superseded PR #430; M32-6 confirmed write activation and Codex auth/worker checks are live. Host isolation (VM or dedicated box) remains required before real household financial data moves onto the host. |
 | [OPS-1: Dependency PR triage](https://github.com/natanayalo/code-agent/issues/455) | Triage complete | [PR #495](https://github.com/natanayalo/code-agent/pull/495) merged. The 2026-12-10 check found zero open runtime advisories and zero open Dependabot PRs. Issue #455 remains open for tracking. Requalify Temporal compatibility before an SDK update. |
 | [OPS-2: Required compatibility check](https://github.com/natanayalo/code-agent/issues/457) | External follow-up | Inspect current branch rules; the workflow alone does not prove enforcement. Obtain explicit approval for any setting change. |
 
@@ -144,8 +160,12 @@ for future advisory reviews.
 - The repository-qualified Temporal baseline is Server 1.24.2 / Python SDK
   1.30.0. Worker Deployment Versioning is disabled; this is not a claim of
   upstream maintenance support.
-- The trusted Temporal worker retains Docker authority. Native agents use
-  one-shot task containers; a separate sandbox broker remains deferred.
+- The trusted Temporal worker retains Docker authority and production worker
+  factories default to `NATIVE_AGENT` (legacy `CodexCliWorker` constructor
+  defaults remain only for existing scripted unit/integration test harnesses).
+  Native agents use one-shot task containers; a separate sandbox broker remains
+  deferred. Before any real financial data moves into co-resident workloads
+  (FamilyFin), isolate `code-agent` onto a separate VM or dedicated host.
 - Full-text retrieval retains synonym gaps; current evidence does not justify
   a vector dependency. Native-agent audit/adapters remain complexity hotspots.
 - Python and dashboard CI coverage targets are 90%. Test results and runtime

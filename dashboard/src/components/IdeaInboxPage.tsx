@@ -30,17 +30,6 @@ const PROPOSAL_FILTERS: Array<{ label: string; value: ProposalFilter }> = [
 ];
 
 const SCORE_METRIC_LABELS = new Set(['Value', 'Effort', 'Risk', 'HITL']);
-const SCOUT_FIELD_ALIASES: Record<string, string> = {
-  value: 'Value',
-  effort: 'Effort',
-  risk: 'Risk',
-  layer: 'Layer',
-  'layer impact': 'Layer',
-  hitl: 'HITL',
-  'hitl need': 'HITL',
-};
-const SCOUT_VALIDATION_LABELS = new Set(['validation', 'validation path']);
-const SCOUT_DESCRIPTION_LABELS = new Set(['description', 'summary', 'goal']);
 
 interface ProposalField {
   label: string;
@@ -50,12 +39,10 @@ interface ProposalField {
 interface ScoutDisplay {
   title: string;
   summary: string;
-  rawSummary: string;
   fields: ProposalField[];
   validation: string | null;
   evidence: string[];
   implementationSlice: string | null;
-  isLegacy: boolean;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -205,117 +192,6 @@ function renderMetadataValue(value: unknown): string {
   return String(value);
 }
 
-function normalizeMarkdownText(value: string): string {
-  return value.replace(/\*\*/g, '').replace(/`/g, '').trim();
-}
-
-function normalizeFieldLabel(value: string): string {
-  return normalizeMarkdownText(value)
-    .replace(/[_-]/g, ' ')
-    .replace(/\s+/g, ' ')
-    .toLowerCase();
-}
-
-function parseMarkdownField(line: string): { label: string; value: string } | null {
-  const match = line
-    .trim()
-    .match(/^(?:[-*]\s*)?(?:\*\*)?([A-Za-z][A-Za-z /_-]{1,32}?)(?:\*\*)?\s*:\s*(.+)$/);
-  if (!match) {
-    return null;
-  }
-  return {
-    label: normalizeFieldLabel(match[1]),
-    value: normalizeMarkdownText(match[2]),
-  };
-}
-
-function isMarkdownHeading(line: string): boolean {
-  return /^#{1,6}\s+\S/.test(line.trim());
-}
-
-function extractHeadingTitle(line: string): string {
-  return normalizeMarkdownText(line.replace(/^#{1,6}\s+/, ''))
-    .replace(/^(?:dummy\s+)?proposal\s*:\s*/i, '')
-    .replace(/^scout\s+idea\s*:\s*/i, '')
-    .trim();
-}
-
-function findScoutHeadingIndex(lines: string[]): number {
-  const proposalHeadingIndex = lines.findIndex((line) => {
-    const heading = line.trim();
-    return isMarkdownHeading(heading) && /proposal|idea/i.test(heading);
-  });
-  if (proposalHeadingIndex >= 0) {
-    return proposalHeadingIndex;
-  }
-  return lines.findIndex(isMarkdownHeading);
-}
-
-function isScoutNoiseLine(line: string): boolean {
-  const trimmed = line.trim();
-  return (
-    trimmed.length === 0 ||
-    trimmed === '---' ||
-    /^\[[^\]]*(stdout|stderr|truncated)[^\]]*\]$/i.test(trimmed) ||
-    /^\/{1,2}[\w./-]+/.test(trimmed)
-  );
-}
-
-function extractFirstReadableParagraph(lines: string[]): string | null {
-  const paragraph: string[] = [];
-  for (const line of lines) {
-    const trimmed = normalizeMarkdownText(line);
-    if (isScoutNoiseLine(trimmed)) {
-      if (paragraph.length > 0) {
-        break;
-      }
-      continue;
-    }
-    if (isMarkdownHeading(trimmed)) {
-      if (paragraph.length > 0) {
-        break;
-      }
-      continue;
-    }
-    if (parseMarkdownField(trimmed)) {
-      if (paragraph.length > 0) {
-        break;
-      }
-      continue;
-    }
-    paragraph.push(trimmed.replace(/^[-*]\s+/, ''));
-  }
-  return paragraph.length > 0 ? paragraph.join(' ') : null;
-}
-
-function extractScoutFields(lines: string[]): ProposalField[] {
-  const fields: ProposalField[] = [];
-  const seen = new Set<string>();
-  for (const line of lines) {
-    const parsed = parseMarkdownField(line);
-    if (!parsed) {
-      continue;
-    }
-    const label = SCOUT_FIELD_ALIASES[parsed.label];
-    if (!label || seen.has(label)) {
-      continue;
-    }
-    seen.add(label);
-    fields.push({ label, value: parsed.value });
-  }
-  return fields;
-}
-
-function extractMarkdownFieldValue(lines: string[], labels: Set<string>): string | null {
-  for (const line of lines) {
-    const parsed = parseMarkdownField(line);
-    if (parsed && labels.has(parsed.label)) {
-      return parsed.value;
-    }
-  }
-  return null;
-}
-
 function describeCount(value: unknown): string | null {
   if (Array.isArray(value)) {
     return value.length === 1 ? '1 item' : `${value.length} items`;
@@ -374,35 +250,20 @@ function getScoutDisplay(proposal: ProposalSnapshot): ScoutDisplay {
         scoutProposal.description,
         formatText(proposal.summary, 'Scout found a proposal for operator review.'),
       ),
-      rawSummary: formatText(proposal.summary, ''),
       fields: getScoutScoreFields(scoutProposal),
       validation: formatText(scoutProposal.validation_path, ''),
       evidence: getScoutEvidence(scoutProposal.evidence),
       implementationSlice: formatText(scoutProposal.implementation_slice, ''),
-      isLegacy: false,
     };
   }
 
-  const rawSummary = formatText(proposal.summary, 'No summary provided.');
-  const lines = rawSummary.split(/\r?\n/);
-  const headingIndex = findScoutHeadingIndex(lines);
-  const bodyLines = headingIndex >= 0 ? lines.slice(headingIndex + 1) : lines;
-  const headingTitle = headingIndex >= 0 ? extractHeadingTitle(lines[headingIndex]) : '';
-  const description = extractMarkdownFieldValue(bodyLines, SCOUT_DESCRIPTION_LABELS);
-  const summary = description
-    || extractFirstReadableParagraph(bodyLines)
-    || 'Scout found a proposal for operator review.';
-  const fields = extractScoutFields(bodyLines);
-
   return {
-    title: headingTitle || proposal.title,
-    summary,
-    rawSummary,
-    fields: fields.length > 0 ? fields : getScoutMetadataFields(proposal),
-    validation: extractMarkdownFieldValue(bodyLines, SCOUT_VALIDATION_LABELS),
+    title: proposal.title,
+    summary: formatText(proposal.summary, 'Scout found a proposal for operator review.'),
+    fields: getScoutMetadataFields(proposal),
+    validation: null,
     evidence: [],
     implementationSlice: null,
-    isLegacy: true,
   };
 }
 
@@ -590,19 +451,11 @@ function ScoutProposalExpandedDetails({
   const filesChanged = proposal.metadata_payload?.files_changed;
   const diffText = proposal.metadata_payload?.diff_text;
 
-  const hasRawSummary = scoutDisplay.isLegacy && scoutDisplay.rawSummary !== scoutDisplay.summary;
   const hasEvidence = scoutDisplay.evidence.length > 0;
   const hasImplementationSlice = Boolean(scoutDisplay.implementationSlice);
 
   return (
     <>
-      {hasRawSummary ? (
-        <div className="metadata-section">
-          <strong>Scout Output:</strong>
-          <div className="proposal-text-block">{scoutDisplay.rawSummary}</div>
-        </div>
-      ) : null}
-
       {hasEvidence ? (
         <div className="metadata-section">
           <strong>Evidence:</strong>
@@ -672,7 +525,6 @@ function ProposalCard({
         (typeof proposal.metadata_payload?.diff_text === 'string'
           ? proposal.metadata_payload.diff_text.trim().length > 0
           : proposal.metadata_payload?.diff_text != null) ||
-        (scoutDisplay.isLegacy && scoutDisplay.rawSummary !== scoutDisplay.summary) ||
         scoutDisplay.evidence.length > 0 ||
         Boolean(scoutDisplay.implementationSlice)),
   );

@@ -202,87 +202,43 @@ describe('IdeaInboxPage', () => {
     expect(screen.queryByText('Scout Output:')).not.toBeInTheDocument();
   });
 
-  it('renders legacy markdown scout output as a reviewable proposal fallback', async () => {
-    const scoutSummary = [
-      '[stdout truncated for summary]',
-      '//Users/natanayalo/.code-agent/workspaces/example/AGENTS.md file touched.',
-      '',
-      '---',
-      '',
-      '### Dummy Proposal: Project Initialization & Skeleton Setup',
-      '',
-      'Create a small skeleton so future tasks can start from a known baseline.',
-      '',
-      '- **Value:** High',
-      '- **Effort:** Small',
-      '- **Risk:** Medium',
-      '- **Layer:** Worker',
-      '- **HITL:** Optional',
-      '- **Validation:** Run targeted worker/orchestrator tests.',
-    ].join('\n');
-
+  it('falls back cleanly to proposal title, summary, and metadata when scout_proposal is absent', async () => {
     vi.mocked(api.listProposals).mockResolvedValue([
       createProposal({
-        proposal_id: 'p-formatted-scout',
-        title: 'Scout Output for Task 80671212-0736-426d-b23a-3ada4ba626ae',
-        summary: scoutSummary,
+        proposal_id: 'p-fallback-scout',
+        title: 'Inspect Worker Retry Policy',
+        summary: 'Bounded retry backoff keeps rate-limited tasks recoverable.',
+        content: 'Detailed operator notes for manual inspection.',
+        metadata_payload: {
+          scout_mode: 'targeted',
+          scout_depth: 'shallow',
+        },
       }),
     ]);
 
     renderWithProviders(<IdeaInboxPage />);
 
-    expect(
-      await screen.findByText('Project Initialization & Skeleton Setup'),
-    ).toHaveClass('memory-key');
-    expect(
-      screen.queryByText('Scout Output for Task 80671212-0736-426d-b23a-3ada4ba626ae'),
-    ).not.toBeInTheDocument();
+    expect(await screen.findByText('Inspect Worker Retry Policy')).toHaveClass('memory-key');
 
     const summaryBlock = screen.getByText(
-      'Create a small skeleton so future tasks can start from a known baseline.',
+      'Bounded retry backoff keeps rate-limited tasks recoverable.',
     );
     expect(summaryBlock).toHaveClass('proposal-summary', 'proposal-summary-scout');
     expect(summaryBlock).not.toHaveClass('json-viewer');
-    expect(screen.queryByText('[stdout truncated for summary]')).not.toBeInTheDocument();
 
-    expect(
-      within(screen.getByText('Value').closest('.proposal-score-item') as HTMLElement)
-        .getByText('High'),
-    ).toHaveClass('score-success');
-    expect(
-      within(screen.getByText('Effort').closest('.proposal-score-item') as HTMLElement)
-        .getByText('Small'),
-    ).toHaveClass('score-success');
-    expect(
-      within(screen.getByText('Risk').closest('.proposal-score-item') as HTMLElement)
-        .getByText('Medium'),
-    ).toHaveClass('score-medium');
-    expect(
-      within(screen.getByText('Layer').closest('.proposal-score-item') as HTMLElement)
-        .getByText('Worker'),
-    ).toHaveClass('score-neutral');
-    expect(
-      within(screen.getByText('HITL').closest('.proposal-score-item') as HTMLElement)
-        .getByText('Optional'),
-    ).toHaveClass('score-medium');
-    expect(
-      screen
-        .getAllByText(/Run targeted worker\/orchestrator tests\./)
-        .some((element) => element.classList.contains('proposal-validation-path')),
-    ).toBe(true);
+    expect(screen.getByText('Mode')).toBeInTheDocument();
+    expect(screen.getByText('Targeted')).toBeInTheDocument();
+    expect(screen.getByText('Depth')).toBeInTheDocument();
+    expect(screen.getByText('Shallow')).toBeInTheDocument();
 
     const detailsBtn = screen.getByRole('button', { name: /Details/i });
     expect(detailsBtn).toHaveAttribute('aria-expanded', 'false');
     fireEvent.click(detailsBtn);
-
-    const rawOutputBlock = screen.getByText((content, element) => {
-      return (
-        element?.classList.contains('proposal-text-block') === true &&
-        content.includes('[stdout truncated for summary]') &&
-        content.includes('Project Initialization & Skeleton Setup')
-      );
-    });
-    expect(rawOutputBlock).not.toHaveClass('json-viewer');
+    expect(detailsBtn).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByText('Detailed operator notes for manual inspection.')).toHaveClass(
+      'proposal-text-block',
+    );
+    expect(screen.queryByText('Scout Output:')).not.toBeInTheDocument();
   });
 
   it('renders scout proposals and handles reject with confirmation', async () => {
