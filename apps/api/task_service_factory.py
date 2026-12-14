@@ -35,7 +35,6 @@ from workers import (
     AntigravityCliRuntimeAdapter,
     CodexCliWorker,
     CodexExecCliRuntimeAdapter,
-    GeminiCliRuntimeAdapter,
     GeminiCliWorker,
     OpenRouterCliRuntimeAdapter,
     OpenRouterCliWorker,
@@ -56,11 +55,6 @@ from workers.antigravity_cli_adapter import (
     ANTIGRAVITY_TOOL_PERMISSION_ENV_VAR,
 )
 from workers.codex_exec_adapter import CODEX_SANDBOX_ENV_VAR
-from workers.gemini_cli_adapter import (
-    GEMINI_EXECUTABLE_ENV_VAR,
-    GEMINI_MODEL_ENV_VAR,
-    GEMINI_TIMEOUT_ENV_VAR,
-)
 from workers.openrouter_adapter import OPENROUTER_API_KEY_ENV_VAR
 
 ENABLE_TASK_SERVICE_ENV_VAR: Final[str] = "CODE_AGENT_ENABLE_TASK_SERVICE"
@@ -100,11 +94,6 @@ ANTIGRAVITY_CONFIG_ENV_VARS: Final[tuple[str, ...]] = (
     ANTIGRAVITY_NATIVE_SANDBOX_ENABLED_ENV_VAR,
     ANTIGRAVITY_TOOL_PERMISSION_ENV_VAR,
     ANTIGRAVITY_ARTIFACT_REVIEW_POLICY_ENV_VAR,
-)
-GEMINI_CONFIG_ENV_VARS: Final[tuple[str, ...]] = (
-    GEMINI_EXECUTABLE_ENV_VAR,
-    GEMINI_MODEL_ENV_VAR,
-    GEMINI_TIMEOUT_ENV_VAR,
 )
 ANTIGRAVITY_LEGACY_GEMINI_EXECUTABLE_NAMES: Final[frozenset[str]] = frozenset(
     {"agy", "antigravity"}
@@ -374,7 +363,7 @@ def _build_gemini_worker(
     ephemeral_store: EphemeralSecretStore,
     secret_registry: SecretRegistry | None = None,
 ) -> GeminiCliWorker | None:
-    legacy_gemini_bin = resolved_env.get(GEMINI_EXECUTABLE_ENV_VAR)
+    legacy_gemini_bin = resolved_env.get("CODE_AGENT_GEMINI_CLI_BIN")
     legacy_bin_requests_antigravity = (
         Path(legacy_gemini_bin).name in ANTIGRAVITY_LEGACY_GEMINI_EXECUTABLE_NAMES
         if legacy_gemini_bin
@@ -384,8 +373,7 @@ def _build_gemini_worker(
         any(resolved_env.get(k) for k in ANTIGRAVITY_CONFIG_ENV_VARS)
         or legacy_bin_requests_antigravity
     )
-    gemini_configured = any(resolved_env.get(k) for k in GEMINI_CONFIG_ENV_VARS)
-    if not (antigravity_configured or gemini_configured):
+    if not antigravity_configured:
         return None
     if resolved_env.get(ANTIGRAVITY_AUTH_DIR_ENV_VAR):
         logger.info(
@@ -398,16 +386,8 @@ def _build_gemini_worker(
         worker_name="Antigravity" if antigravity_configured else "Gemini",
         env_var_name=GEMINI_RUNTIME_MODE_ENV_VAR,
     )
-    runtime_adapter = (
-        AntigravityCliRuntimeAdapter.from_env(resolved_env)
-        if antigravity_configured
-        else GeminiCliRuntimeAdapter.from_env(resolved_env)
-    )
-    native_sandbox_env_var = (
-        ANTIGRAVITY_NATIVE_SANDBOX_ENABLED_ENV_VAR
-        if antigravity_configured
-        else GEMINI_NATIVE_SANDBOX_ENABLED_ENV_VAR
-    )
+    runtime_adapter = AntigravityCliRuntimeAdapter.from_env(resolved_env)
+    native_sandbox_env_var = ANTIGRAVITY_NATIVE_SANDBOX_ENABLED_ENV_VAR
     native_sandbox_value = resolved_env.get(native_sandbox_env_var)
     if antigravity_configured and native_sandbox_value is None:
         native_sandbox_value = resolved_env.get(GEMINI_NATIVE_SANDBOX_ENABLED_ENV_VAR)

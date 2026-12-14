@@ -648,7 +648,7 @@ completed-task ledger; keep completed work here instead.
 
 - Feat(orchestrator): T-071 routing heuristics + T-072 manual override ([#47](https://github.com/natanayalo/code-agent/pull/47))
 
-- Feat: add GeminiCliWorker and GeminiCliRuntimeAdapter as second worke… ([#46](https://github.com/natanayalo/code-agent/pull/46))
+- Feat: add Gemini CLI worker support as second worker… ([#46](https://github.com/natanayalo/code-agent/pull/46))
 
 - Feat: add structured worker run observability ([#45](https://github.com/natanayalo/code-agent/pull/45))
 

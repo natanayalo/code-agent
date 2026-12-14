@@ -44,7 +44,6 @@ from workers.base import (
 from workers.codex_cli_worker import CodexCliWorker
 from workers.codex_exec_adapter import CodexExecCliRuntimeAdapter
 from workers.facade import WorkerFacade
-from workers.gemini_cli_adapter import GeminiCliRuntimeAdapter
 from workers.gemini_cli_worker import GeminiCliWorker
 from workers.model_config import (
     resolve_antigravity_model_execution,
@@ -80,7 +79,6 @@ __all__ = [
     "FailureKind",
     "FileChanged",
     "MaintenanceRequest",
-    "GeminiCliRuntimeAdapter",
     "GeminiCliWorker",
     "ModelExecutionMetadata",
     "NativeAgentRunRequest",

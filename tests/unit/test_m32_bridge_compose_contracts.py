@@ -185,7 +185,7 @@ def test_codex_only_override_requires_an_explicit_socket_and_workspace() -> None
 
 
 def test_codex_only_compose_keeps_only_the_approved_worker_mounts() -> None:
-    from apps.api.task_service_factory import ANTIGRAVITY_CONFIG_ENV_VARS, GEMINI_CONFIG_ENV_VARS
+    from apps.api.task_service_factory import ANTIGRAVITY_CONFIG_ENV_VARS
 
     socket = "/run/code-agent-pilot/docker.sock"
     workspace = "/var/lib/code-agent-pilot/workspaces"
@@ -205,9 +205,7 @@ def test_codex_only_compose_keeps_only_the_approved_worker_mounts() -> None:
         assert before[name].get("ports") == after[name].get("ports")
         assert before[name]["networks"] == after[name]["networks"]
         environment = after[name]["environment"]
-        assert not any(
-            environment.get(key) for key in (*ANTIGRAVITY_CONFIG_ENV_VARS, *GEMINI_CONFIG_ENV_VARS)
-        )
+        assert not any(environment.get(key) for key in ANTIGRAVITY_CONFIG_ENV_VARS)
         assert not environment.get("OPENROUTER_API_KEY")
 
     assert after["worker"]["environment"]["CODE_AGENT_WORKSPACE_ROOT"] == workspace
