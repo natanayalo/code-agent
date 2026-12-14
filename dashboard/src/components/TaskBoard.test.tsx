@@ -357,4 +357,49 @@ describe('TaskBoard', () => {
     fireEvent.click(replayOverrideButtons[1]);
     expect(screen.getAllByRole('dialog', { name: 'Replay With Overrides' })).toHaveLength(1);
   });
+
+  it('renders mobile status tabs, defaults to Failed when Active is empty, and switches tabs', () => {
+    const failedAndCompleted = [
+      {
+        task_id: 'failed-1',
+        task_text: 'Failed Audit Task',
+        status: TaskStatus.FAILED,
+        created_at: '2024-01-01T12:00:00Z',
+      },
+      {
+        task_id: 'completed-1',
+        task_text: 'Completed Task',
+        status: TaskStatus.COMPLETED,
+        created_at: '2024-01-01T11:00:00Z',
+      },
+    ] as unknown as import('../types/task').TaskSummarySnapshot[];
+
+    render(
+      <TaskBoard
+        tasks={failedAndCompleted}
+        loading={false}
+        isFetching={false}
+        error={null}
+        refetch={mockRefetch}
+      />
+    );
+
+    const activeTab = screen.getByRole('tab', { name: 'Active (0)' });
+    const failedTab = screen.getByRole('tab', { name: 'Failed (1)' });
+    const completedTab = screen.getByRole('tab', { name: 'Completed (1)' });
+
+    expect(failedTab).toHaveAttribute('aria-selected', 'true');
+    expect(activeTab).toHaveAttribute('aria-selected', 'false');
+    expect(completedTab).toHaveAttribute('aria-selected', 'false');
+
+    const failedColumn = screen.getByText('Failed').closest('.board-column')!;
+    const completedColumn = screen.getByText('Completed').closest('.board-column')!;
+    expect(failedColumn).not.toHaveClass('mobile-column-hidden');
+    expect(completedColumn).toHaveClass('mobile-column-hidden');
+
+    fireEvent.click(completedTab);
+    expect(completedTab).toHaveAttribute('aria-selected', 'true');
+    expect(completedColumn).not.toHaveClass('mobile-column-hidden');
+    expect(failedColumn).toHaveClass('mobile-column-hidden');
+  });
 });

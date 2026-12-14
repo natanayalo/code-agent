@@ -22,6 +22,14 @@ const COLUMNS = [
   },
 ];
 
+const MOBILE_TAB_ORDER = [
+  { id: 'active', label: 'Active' },
+  { id: 'failed', label: 'Failed' },
+  { id: 'completed', label: 'Completed' },
+] as const;
+
+type MobileTabId = (typeof MOBILE_TAB_ORDER)[number]['id'];
+
 const STATUS_TO_COLUMN: Partial<Record<TaskStatus, string>> = Object.fromEntries(
   COLUMNS.flatMap(col => col.statuses.map(status => [status, col.id] as const))
 );
@@ -46,6 +54,7 @@ export function TaskBoard({
   onTaskSelect,
 }: TaskBoardProps) {
   const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
+  const [selectedMobileTab, setSelectedMobileTab] = useState<MobileTabId | null>(null);
   const [activeReplayTaskId, setActiveReplayTaskId] = useState<string | null>(null);
   const hasError = error != null;
   const isInitialLoading = loading && tasks.length === 0;
@@ -79,6 +88,13 @@ export function TaskBoard({
   }, [tasks]);
 
   const errorMessage = error instanceof Error ? error.message : 'Failed to connect to the agent service.';
+  const effectiveMobileTab: MobileTabId =
+    selectedMobileTab ??
+    ((groupedTasks.active?.length ?? 0) > 0
+      ? 'active'
+      : (groupedTasks.failed?.length ?? 0) > 0
+        ? 'failed'
+        : 'completed');
 
   return (
     <div className="task-board-container">
@@ -121,11 +137,34 @@ export function TaskBoard({
         </div>
       </div>
 
+      <div className="board-mobile-tabs" role="tablist" aria-label="Filter task status">
+        {MOBILE_TAB_ORDER.map(tab => {
+          const count = groupedTasks[tab.id]?.length ?? 0;
+          const isSelected = effectiveMobileTab === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              role="tab"
+              aria-selected={isSelected}
+              className={`board-mobile-tab ${isSelected ? 'active' : ''}`}
+              onClick={() => setSelectedMobileTab(tab.id)}
+            >
+              {`${tab.label} (${count})`}
+            </button>
+          );
+        })}
+      </div>
+
       <div className={`task-board view-${viewMode}`}>
         {COLUMNS.map(column => {
           const columnTasks = groupedTasks[column.id] || [];
+          const isMobileHidden = column.id !== effectiveMobileTab;
           return (
-            <div key={column.id} className="board-column">
+            <div
+              key={column.id}
+              className={`board-column ${isMobileHidden ? 'mobile-column-hidden' : ''}`}
+            >
               <div className="column-header">
                 <h3 className="column-title">{column.title}</h3>
                 <span className="column-count">{columnTasks.length}</span>
