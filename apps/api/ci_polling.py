@@ -11,7 +11,11 @@ from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 from sqlalchemy.orm.attributes import flag_modified
 
-from apps.api.ci_polling_github import fetch_failed_job_logs_rest, fetch_pr_checks_rest
+from apps.api.ci_polling_github import (
+    fetch_failed_job_logs_rest,
+    fetch_pr_checks_rest,
+    fetch_pr_state_rest,
+)
 from apps.api.config import SystemConfig
 from db.enums import WorkerRunStatus
 from db.models import WorkerRun
@@ -111,8 +115,7 @@ class CIPollingScheduler:
                 break
             self._poll_review_comments_for_run(run, owner_cache=owner_cache)
 
-    def _get_pending_runs(self) -> list[dict[str, Any]]:
-        # Fetch runs from last 7 days with pending CI status that have draft PR delivery
+    def _load_draft_pr_runs(self, *, exclude_terminal_ci: bool) -> list[dict[str, Any]]:
         session_factory = self.session_factory
         if session_factory is None:
             return []
@@ -128,20 +131,18 @@ class CIPollingScheduler:
                 )
             )
             for run in session.scalars(stmt):
-                if not run.delivery_metadata:
+                meta = run.delivery_metadata
+                if not meta or meta.get("delivery_mode") != "draft_pr":
                     continue
-
-                if run.delivery_metadata.get("delivery_mode") != "draft_pr":
+                if meta.get("pr_state") in ("merged", "closed"):
                     continue
-
-                if run.delivery_metadata.get("ci_status") in (
+                if exclude_terminal_ci and meta.get("ci_status") in (
                     "passed",
                     "success",
                     "failed",
                     "not_found",
                 ):
                     continue
-
                 results.append(
                     {
                         "run_id": run.id,
@@ -149,54 +150,45 @@ class CIPollingScheduler:
                         "repo_url": run.task.repo_url if run.task else None,
                         "secrets": run.task.secrets if run.task else None,
                         "secret_refs": run.task.secret_refs if run.task else None,
-                        "delivery_metadata": run.delivery_metadata,
+                        "delivery_metadata": meta,
                     }
                 )
         return results
+
+    def _get_pending_runs(self) -> list[dict[str, Any]]:
+        # Fetch runs from last 7 days with pending CI status that have draft PR delivery
+        return self._load_draft_pr_runs(exclude_terminal_ci=True)
 
     def _get_review_comment_runs(self) -> list[dict[str, Any]]:
         # Fetch runs from last 7 days with draft PR delivery regardless of CI status
-        session_factory = self.session_factory
-        if session_factory is None:
-            return []
-        cutoff = datetime.now(UTC) - timedelta(days=7)
-        results = []
-        with session_scope(session_factory) as session:
-            stmt = (
-                select(WorkerRun)
-                .options(selectinload(WorkerRun.task))
-                .where(
-                    WorkerRun.status == WorkerRunStatus.SUCCESS,
-                    WorkerRun.started_at >= cutoff,
-                )
-            )
-            for run in session.scalars(stmt):
-                if not run.delivery_metadata:
-                    continue
-
-                if run.delivery_metadata.get("delivery_mode") != "draft_pr":
-                    continue
-
-                results.append(
-                    {
-                        "run_id": run.id,
-                        "task_id": run.task_id,
-                        "repo_url": run.task.repo_url if run.task else None,
-                        "secrets": run.task.secrets if run.task else None,
-                        "secret_refs": run.task.secret_refs if run.task else None,
-                        "delivery_metadata": run.delivery_metadata,
-                    }
-                )
-        return results
+        return self._load_draft_pr_runs(exclude_terminal_ci=False)
 
     def _get_pr_checks(
-        self, branch_name: str, repo_spec: str, run_id: str, env: dict[str, str]
+        self,
+        branch_name: str,
+        repo_spec: str,
+        run_id: str,
+        env: dict[str, str],
+        *,
+        pr_number: int | None = None,
     ) -> list[Any] | None:
         token = env.get("GH_TOKEN") or env.get("GITHUB_TOKEN")
         if not token:
             return None
         checks, not_found = fetch_pr_checks_rest(repo_spec, branch_name, token)
         if not_found:
+            pr_info, _ = fetch_pr_state_rest(
+                repo_spec, token, pr_number=pr_number, branch_name=branch_name
+            )
+            pr_state = pr_info.get("pr_state") if pr_info else None
+            if pr_info is not None and pr_state in ("merged", "closed", "open"):
+                self._update_run_pr_state(
+                    run_id,
+                    pr_state=pr_state,
+                    pr_draft=pr_info.get("pr_draft"),
+                    pr_number=pr_info.get("pr_number"),
+                )
+                return None
             self._update_run_ci_metadata(run_id, "not_found", [])
         return checks
 
@@ -224,7 +216,16 @@ class CIPollingScheduler:
         env = os.environ.copy()
         env["GH_TOKEN"] = gh_token
 
-        checks = self._get_pr_checks(branch_name, repo_spec, run_info["run_id"], env)
+        if "_get_pr_checks" in self.__dict__:
+            checks = self._get_pr_checks(branch_name, repo_spec, run_info["run_id"], env)
+        else:
+            checks = self._get_pr_checks(
+                branch_name,
+                repo_spec,
+                run_info["run_id"],
+                env,
+                pr_number=metadata.get("pr_number"),
+            )
         if checks is not None:
             all_passed = True
             failed_checks = []
@@ -291,6 +292,10 @@ class CIPollingScheduler:
         if not gh_token:
             return
 
+        pr_state, _ = self._sync_pr_state(run_info, repo_spec, gh_token)
+        if pr_state in ("merged", "closed"):
+            return
+
         if repo_spec not in owner_cache:
             owner_cache[repo_spec] = fetch_repo_owner(repo_spec, gh_token)
         owner_login = owner_cache[repo_spec]
@@ -329,6 +334,61 @@ class CIPollingScheduler:
             if run_info.get("repo_url")
             else None,
         )
+
+    def _update_run_pr_state(
+        self,
+        run_id: str,
+        *,
+        pr_state: str | None,
+        pr_draft: bool | None,
+        pr_number: int | None = None,
+    ) -> None:
+        session_factory = self.session_factory
+        if session_factory is None:
+            return
+        with session_scope(session_factory) as session:
+            db_run = session.get(WorkerRun, run_id)
+            if not db_run or not isinstance(db_run.delivery_metadata, dict):
+                return
+            if pr_state is not None:
+                db_run.delivery_metadata["pr_state"] = pr_state
+            if pr_draft is not None:
+                db_run.delivery_metadata["pr_draft"] = pr_draft
+            if pr_number is not None:
+                db_run.delivery_metadata["pr_number"] = pr_number
+            db_run.delivery_metadata["ci_last_checked_at"] = datetime.now(UTC).isoformat()
+            flag_modified(db_run, "delivery_metadata")
+
+    def _sync_pr_state(
+        self, run_info: dict[str, Any], repo_spec: str, token: str
+    ) -> tuple[str | None, bool]:
+        metadata = run_info.get("delivery_metadata")
+        if not isinstance(metadata, dict):
+            metadata = {}
+        pr_info, not_found = fetch_pr_state_rest(
+            repo_spec,
+            token,
+            pr_number=metadata.get("pr_number"),
+            branch_name=metadata.get("branch_name"),
+        )
+        if pr_info is None:
+            return (None, True) if not_found else (None, False)
+        pr_state = pr_info.get("pr_state")
+        pr_draft = pr_info.get("pr_draft")
+        pr_number = pr_info.get("pr_number")
+        self._update_run_pr_state(
+            run_info["run_id"],
+            pr_state=pr_state,
+            pr_draft=pr_draft,
+            pr_number=pr_number,
+        )
+        if pr_state is not None:
+            metadata["pr_state"] = pr_state
+        if pr_draft is not None:
+            metadata["pr_draft"] = pr_draft
+        if pr_number is not None:
+            metadata["pr_number"] = pr_number
+        return pr_state, False
 
     def _update_run_ci_metadata(
         self,

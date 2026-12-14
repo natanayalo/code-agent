@@ -7,6 +7,7 @@ import logging
 import re
 from http.client import HTTPMessage
 from typing import IO, Any
+from urllib.error import HTTPError
 from urllib.parse import quote, urlencode, urlparse
 from urllib.request import HTTPRedirectHandler, Request, build_opener, urlopen
 
@@ -113,6 +114,65 @@ def fetch_pr_checks_rest(
                 }
             )
     return result, False
+
+
+def fetch_pr_state_rest(
+    repo_spec: str,
+    token: str,
+    *,
+    pr_number: int | None = None,
+    branch_name: str | None = None,
+) -> tuple[dict[str, Any] | None, bool]:
+    """Fetch normalized PR state (open, closed, merged, draft) from GitHub REST API."""
+    if "/" not in repo_spec:
+        return None, False
+    owner, _ = repo_spec.split("/", 1)
+    pr: dict[str, Any] | None = None
+    try:
+        if pr_number is not None:
+            payload = _json_get(repo_spec, f"pulls/{int(pr_number)}", token)
+            if not isinstance(payload, dict):
+                return None, False
+            pr = payload
+        elif branch_name:
+            query = urlencode({"state": "all", "head": f"{owner}:{branch_name}"})
+            prs = _json_get(repo_spec, f"pulls?{query}", token)
+            if isinstance(prs, list) and not prs:
+                return None, True
+            if not isinstance(prs, list) or not isinstance(prs[0], dict):
+                return None, False
+            pr = prs[0]
+        else:
+            return None, False
+    except HTTPError as exc:
+        if pr_number is not None and exc.code == 404:
+            return None, True
+        logger.debug("Failed to fetch PR state from GitHub", extra={"error": str(exc)})
+        return None, False
+    except Exception as exc:
+        logger.debug("Failed to fetch PR state from GitHub", extra={"error": str(exc)})
+        return None, False
+
+    raw_state = str(pr.get("state") or "").lower()
+    is_merged = bool(pr.get("merged")) or bool(pr.get("merged_at"))
+    pr_state = "merged" if is_merged else (raw_state if raw_state in ("open", "closed") else None)
+    pr_draft = bool(pr["draft"]) if "draft" in pr and pr["draft"] is not None else None
+    raw_number = pr.get("number")
+    number = (
+        raw_number
+        if isinstance(raw_number, int) and not isinstance(raw_number, bool)
+        else pr_number
+    )
+    head_sha = (pr.get("head") or {}).get("sha") if isinstance(pr.get("head"), dict) else None
+    return (
+        {
+            "pr_state": pr_state,
+            "pr_draft": pr_draft,
+            "pr_number": number,
+            "head_sha": head_sha,
+        },
+        False,
+    )
 
 
 def _read_logs(repo_spec: str, path: str, token: str, limit_bytes: int) -> str | None:

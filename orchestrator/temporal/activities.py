@@ -14,6 +14,7 @@ from typing import Any, Literal
 from uuid import uuid4
 
 from sqlalchemy import select
+from sqlalchemy.orm.attributes import flag_modified
 from temporalio import activity
 from temporalio.exceptions import ApplicationError
 
@@ -41,6 +42,7 @@ from orchestrator.execution_resume_service import (
     restore_task_plan_from_events,
     validate_decomposed_plan_projection,
 )
+from orchestrator.execution_serialization import _approval_constraints_payload
 from orchestrator.execution_types import (
     POST_TERMINAL_QUALITY_EVALUATION_CONSTRAINT,
     ProgressEvent,
@@ -1019,6 +1021,75 @@ class TaskExecutionActivities:
         with session_scope(self.service.session_factory) as session:
             TemporalTaskStateRepository(session).delete(task_id=task_id)
 
+    @staticmethod
+    def _resolve_cancelled_approval_state(state: OrchestratorState) -> OrchestratorState:
+        if state.approval.status != "pending":
+            return state
+        return state.model_copy(
+            update={
+                "approval": state.approval.model_copy(
+                    update={"status": "cancelled", "required": False}
+                )
+            }
+        )
+
+    @staticmethod
+    def _apply_cancelled_approval_constraints(
+        task: Any,
+        finished_at: datetime,
+        *,
+        prior_approval: Any = None,
+    ) -> None:
+        if not isinstance(task.constraints, dict):
+            return
+        constraints = dict(task.constraints)
+        modified = False
+        raw_approval = constraints.get("approval")
+        if isinstance(raw_approval, dict) and raw_approval.get("status") == "pending":
+            approval = dict(raw_approval)
+            approval["status"] = "cancelled"
+            approval["updated_at"] = finished_at.isoformat()
+            approval["source"] = "cancel"
+            constraints["approval"] = approval
+            modified = True
+        elif (
+            raw_approval is None
+            and prior_approval is not None
+            and getattr(prior_approval, "required", False)
+            and getattr(prior_approval, "status", None) == "pending"
+        ):
+            constraints["approval"] = _approval_constraints_payload(
+                status="cancelled",
+                approval_type=prior_approval.approval_type,
+                reason=prior_approval.reason,
+                resume_token=prior_approval.resume_token,
+                updated_at=finished_at,
+                source="cancel",
+            )
+            modified = True
+        if constraints.get("requires_approval"):
+            constraints["requires_approval"] = False
+            modified = True
+        if modified:
+            task.constraints = constraints
+            flag_modified(task, "constraints")
+
+    def _clear_cancelled_approval_constraints(
+        self,
+        task_id: str,
+        finished_at: datetime,
+        *,
+        prior_approval: Any = None,
+    ) -> None:
+        from repositories import TaskRepository
+
+        with session_scope(self.service.session_factory) as session:
+            task = TaskRepository(session).get(task_id)
+            if task is not None:
+                self._apply_cancelled_approval_constraints(
+                    task, finished_at, prior_approval=prior_approval
+                )
+
     def _persist_state(
         self,
         task_id: str,
@@ -1027,6 +1098,9 @@ class TaskExecutionActivities:
         finished_at: datetime,
         force_status: TaskStatus | None = None,
     ) -> None:
+        prior_approval = state.approval
+        if force_status == TaskStatus.CANCELLED and state.approval.status == "pending":
+            state = self._resolve_cancelled_approval_state(state)
         self.service._persist_execution_outcome(
             task_id=task_id,
             state=state,
@@ -1035,6 +1109,10 @@ class TaskExecutionActivities:
             force_task_status=force_status,
             persist_friction_proposals=False,
         )
+        if force_status == TaskStatus.CANCELLED:
+            self._clear_cancelled_approval_constraints(
+                task_id, finished_at, prior_approval=prior_approval
+            )
         self._delete_temporal_snapshot(task_id)
 
     def _persist_intermediate_state(
@@ -1066,8 +1144,19 @@ class TaskExecutionActivities:
             if task is None:
                 raise RuntimeError(f"Task '{task_id}' disappeared.")
 
+            prior_approval = state.approval
+            is_cancelled = (
+                task.status == TaskStatus.CANCELLED or force_status == TaskStatus.CANCELLED
+            )
+            if is_cancelled and state.approval.status == "pending":
+                state = self._resolve_cancelled_approval_state(state)
             _update_task_route_and_spec(task, state, interaction_repo, plan_repo)
-            _apply_approval_constraints(task, state, finished_at)
+            if is_cancelled:
+                self._apply_cancelled_approval_constraints(
+                    task, finished_at, prior_approval=prior_approval
+                )
+            else:
+                _apply_approval_constraints(task, state, finished_at)
             if task.status not in (
                 TaskStatus.COMPLETED,
                 TaskStatus.FAILED,

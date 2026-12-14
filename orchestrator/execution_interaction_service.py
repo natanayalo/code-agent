@@ -405,6 +405,14 @@ def apply_task_approval_decision(
                 status="not_found",
                 detail=f"Task '{task_id}' was not found.",
             )
+        if task.status in {TaskStatus.COMPLETED, TaskStatus.FAILED, TaskStatus.CANCELLED}:
+            return ApprovalDecisionResult(
+                status="conflict",
+                detail=(
+                    f"Task '{task_id}' is already {task.status.value} "
+                    "and cannot accept approval decisions."
+                ),
+            )
 
         constraints = dict(task.constraints or {})
         approval_state_raw = constraints.get("approval")

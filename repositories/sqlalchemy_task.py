@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any, cast
 
 from sqlalchemy import case, func, select, update
 from sqlalchemy.orm import Session, selectinload
+from sqlalchemy.orm.attributes import flag_modified
 
 from db.enums import (
     HumanInteractionStatus,
@@ -255,6 +256,23 @@ class TaskRepository:
             return task, False
         task.status = TaskStatus.CANCELLED
         task.last_error = "Task cancelled by operator."
+        if isinstance(task.constraints, dict):
+            constraints = dict(task.constraints)
+            modified = False
+            raw_approval = constraints.get("approval")
+            if isinstance(raw_approval, dict) and raw_approval.get("status") == "pending":
+                approval = dict(raw_approval)
+                approval["status"] = "cancelled"
+                approval["updated_at"] = datetime.now(UTC).isoformat()
+                approval["source"] = "cancel"
+                constraints["approval"] = approval
+                modified = True
+            if constraints.get("requires_approval"):
+                constraints["requires_approval"] = False
+                modified = True
+            if modified:
+                task.constraints = constraints
+                flag_modified(task, "constraints")
         self.session.execute(
             update(HumanInteraction)
             .where(
