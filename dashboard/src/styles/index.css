@@ -519,6 +519,32 @@ button {
   gap: var(--spacing-md);
 }
 
+.board-mobile-tabs {
+  display: none;
+}
+
+.board-mobile-tab {
+  appearance: none;
+  border: 1px solid var(--border-color);
+  background-color: rgba(15, 23, 42, 0.45);
+  color: var(--color-text-secondary);
+  border-radius: 10px;
+  padding: 8px 6px;
+  font-size: 0.8rem;
+  font-weight: 600;
+  min-height: 44px;
+  cursor: pointer;
+  transition: var(--transition-fast);
+  text-align: center;
+  white-space: nowrap;
+}
+
+.board-mobile-tab.active {
+  background-color: rgba(59, 130, 246, 0.18);
+  border-color: rgba(59, 130, 246, 0.5);
+  color: var(--color-text-primary);
+}
+
 .task-board {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -1614,8 +1640,19 @@ button {
     gap: var(--spacing-sm);
   }
 
+  .board-mobile-tabs {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px;
+    width: 100%;
+  }
+
   .board-column {
     padding: 12px;
+  }
+
+  .board-column.mobile-column-hidden {
+    display: none;
   }
 
   .task-card {
