@@ -31,6 +31,7 @@ from db.client_token_models import ScopedClientToken
 from db.enums import TaskStatus, WorkerRunStatus, WorkerType
 from db.models import InboundDelivery, Task, TemporalCommand, WorkerRun
 from orchestrator.execution import TaskExecutionService, TemporalUnavailableError
+from orchestrator.nodes.delivery import _delivery_completed_response, _ensure_state
 from repositories import (
     SessionRepository,
     TaskRepository,
@@ -198,16 +199,40 @@ async def test_mcp_tools_list_scope_filtering_and_hermes_annotations(
     """tools/list filters by token scopes and marks readOnlyHint accurately for Hermes v0.22.5."""
     app, _, _, _, tokens = _build_mcp_env(tmp_path, monkeypatch)
     expected_by_key = {
-        "read": (["list_tasks", "get_task"], {"list_tasks": True, "get_task": True}),
-        "submit": (["submit_task"], {"submit_task": False}),
+        "read": (
+            ["list_tasks", "get_task", "list_proposals"],
+            {"list_tasks": True, "get_task": True, "list_proposals": True},
+        ),
+        "submit": (
+            ["submit_task", "replay_task", "accept_proposal", "reject_proposal"],
+            {
+                "submit_task": False,
+                "replay_task": False,
+                "accept_proposal": False,
+                "reject_proposal": False,
+            },
+        ),
         "cancel": (["cancel_task"], {"cancel_task": False}),
         "full_a": (
-            ["list_tasks", "get_task", "submit_task", "cancel_task"],
+            [
+                "list_tasks",
+                "get_task",
+                "submit_task",
+                "cancel_task",
+                "replay_task",
+                "list_proposals",
+                "accept_proposal",
+                "reject_proposal",
+            ],
             {
                 "list_tasks": True,
                 "get_task": True,
                 "submit_task": False,
                 "cancel_task": False,
+                "replay_task": False,
+                "list_proposals": True,
+                "accept_proposal": False,
+                "reject_proposal": False,
             },
         ),
     }
@@ -221,7 +246,7 @@ async def test_mcp_tools_list_scope_filtering_and_hermes_annotations(
                 for tool in listed.tools:
                     assert tool.annotations is not None
                     assert tool.annotations.read_only_hint is expected_ro[tool.name]
-                    if tool.name == "cancel_task":
+                    if tool.name in {"cancel_task", "reject_proposal"}:
                         assert tool.annotations.destructive_hint is True
 
 
@@ -234,7 +259,7 @@ async def test_mcp_discovery_is_not_grant_and_scope_changes_reauthorize(
     full_token = tokens["full_a"]
     async with app.router.lifespan_context(app):
         async with _open_mcp_session(app, full_token.token) as (session, _):
-            assert len((await session.list_tools()).tools) == 4
+            assert len((await session.list_tools()).tools) == 8
 
             with session_scope(sf) as db_session:
                 row = db_session.get(ScopedClientToken, full_token.metadata.token_id)
@@ -242,7 +267,11 @@ async def test_mcp_discovery_is_not_grant_and_scope_changes_reauthorize(
                 row.scopes = ["tasks:read"]
 
             narrowed = await session.list_tools()
-            assert [tool.name for tool in narrowed.tools] == ["list_tasks", "get_task"]
+            assert [tool.name for tool in narrowed.tools] == [
+                "list_tasks",
+                "get_task",
+                "list_proposals",
+            ]
 
             denied_submit = await session.call_tool(
                 "submit_task",
@@ -641,7 +670,31 @@ def test_mcp_submit_executes_through_temporal_and_projects_via_get_task(
         submit_payload = submit_res.json()["result"]["structuredContent"]
         task_id = submit_payload["task_id"]
 
-        _run_one_temporal_task(client)
+        async def _fake_deliver(state_input):
+            state = _ensure_state(state_input)
+            branch = f"task/{state.task.task_id}"
+            assert state.result is not None
+            merged = state.result.model_copy(
+                update={
+                    "delivery_metadata": {
+                        "delivery_mode": "draft_pr",
+                        "branch_name": branch,
+                        "pr_url": "https://github.com/org/dummy/pull/42",
+                    }
+                }
+            )
+            return _delivery_completed_response(
+                state,
+                branch_name=branch,
+                pr_title="Create note",
+                merged_result=merged,
+            )
+
+        with patch(
+            "orchestrator.temporal.activities.build_deliver_result_node",
+            side_effect=lambda *_args, **_kwargs: _fake_deliver,
+        ):
+            _run_one_temporal_task(client)
 
         get_res = client.post(
             "/mcp",

@@ -137,7 +137,26 @@ def _bridge_constraints_for_mode(mode: Literal["coding", "scout"]) -> dict[str, 
             "scout_depth": "standard",
             "max_proposals": 5,
         }
-    return {}
+    return {
+        "delivery_mode": "draft_pr",
+        "independent_review_min_severity": "medium",
+    }
+
+
+def _bridge_budget_for_mode(mode: Literal["coding", "scout"]) -> dict[str, Any]:
+    if mode == "scout":
+        return {
+            "execution_mode": "interactive",
+            "worker_timeout_seconds": 600,
+            "max_task_wall_time_seconds": 1200,
+        }
+    return {
+        "execution_mode": "interactive",
+        "worker_timeout_seconds": 600,
+        "max_task_wall_time_seconds": 1200,
+        "max_repair_passes": 4,
+        "max_worker_calls": 8,
+    }
 
 
 def _bridge_thread_id(principal: ClientPrincipal, conversation_key: str | None) -> str:
@@ -181,7 +200,7 @@ def submit_bridge_task(
         repo_url=repo_url,
         branch=request.branch,
         constraints=_bridge_constraints_for_mode(request.mode),
-        budget={},
+        budget=_bridge_budget_for_mode(request.mode),
         session=SubmissionSession(
             channel=_BRIDGE_CHANNEL,
             external_user_id=f"bridge_client:{principal.client_id}",
@@ -252,6 +271,70 @@ def cancel_bridge_task(
     return get_safe_task(
         task_service.session_factory,
         task_id=snapshot.task_id,
+        principal=principal,
+        system_config=system_config,
+    )
+
+
+def replay_bridge_task(
+    task_id: str,
+    *,
+    principal: ClientPrincipal,
+    system_config: SystemConfig,
+    task_service: TaskExecutionService,
+    idempotency_key: str | None = None,
+) -> SafeTaskDetail:
+    """Replay a terminal task on an authorized repository with bridge attribution."""
+    url_to_repo_key, _ = resolve_authorized_repo_url_map(
+        principal=principal,
+        system_config=system_config,
+        operation="bridge.replay_task",
+    )
+    if not url_to_repo_key:
+        raise BridgeTaskNotFoundError(task_id)
+
+    with session_scope(task_service.session_factory) as session:
+        attr = BridgeTaskObservationRepository(session).get_task_attribution_record(task_id)
+
+    if attr is None or attr.repo_url is None or attr.repo_url not in url_to_repo_key:
+        raise BridgeTaskNotFoundError(task_id)
+
+    delivery_key = (
+        DeliveryKey(
+            channel=_BRIDGE_CHANNEL,
+            delivery_id=f"{principal.client_id}:replay:{idempotency_key}",
+            payload_digest=hashlib.sha256(task_id.encode("utf-8")).hexdigest(),
+        )
+        if idempotency_key is not None
+        else None
+    )
+    replay_result = task_service.replay_task(
+        source_task_id=task_id,
+        delivery_key=delivery_key,
+    )
+    if replay_result.status == "not_found":
+        raise BridgeTaskNotFoundError(task_id)
+    if replay_result.status == "not_replayable":
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={
+                "code": "task_not_replayable",
+                "detail": replay_result.detail or "Task is not in a replayable terminal state.",
+            },
+        )
+    if replay_result.status == "validation_error":
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail={
+                "code": "validation_error",
+                "detail": replay_result.detail or "Task replay validation failed.",
+            },
+        )
+    if replay_result.task_snapshot is None:
+        raise BridgeTaskNotFoundError(task_id)
+    return get_safe_task(
+        task_service.session_factory,
+        task_id=replay_result.task_snapshot.task_id,
         principal=principal,
         system_config=system_config,
     )
