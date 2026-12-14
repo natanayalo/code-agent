@@ -21,6 +21,7 @@ from orchestrator.github_delivery import (
     capture_delivery_metadata,
     publish_draft_pr_from_workspace,
 )
+from orchestrator.github_repo import github_repo_spec_from_url
 from orchestrator.nodes.utils import (
     _ensure_state,
     _progress_update,
@@ -338,6 +339,7 @@ def _resolve_broker_github_token(
         secret_refs=state.task.secret_refs,
         secret_store=store,
         secret_registry=secret_registry,
+        repo_spec=github_repo_spec_from_url(state.task.repo_url) if state.task.repo_url else None,
     )
 
 

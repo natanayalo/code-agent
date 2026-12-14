@@ -7,6 +7,7 @@ import os
 from collections.abc import Iterable, Mapping
 from typing import TYPE_CHECKING, Any
 
+from orchestrator.github_app_tokens import resolve_github_app_installation_token
 from sandbox import secrets as sandbox_secrets
 from sandbox.secrets import (
     EphemeralSecretRecord,
@@ -76,6 +77,7 @@ def resolve_repository_github_token(
     secret_store: Any | None,
     secret_registry: SecretRegistry | None = None,
     include_environment: bool = True,
+    repo_spec: str | None = None,
 ) -> str | None:
     """Resolve direct task token, eligible task-bound broker token, then environment."""
     secrets = task_secrets or {}
@@ -126,5 +128,6 @@ def resolve_repository_github_token(
                 return resolved
 
     if include_environment:
-        return os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
+        app_token = resolve_github_app_installation_token(repo_spec=repo_spec)
+        return app_token or os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
     return None

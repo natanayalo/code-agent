@@ -99,3 +99,23 @@ def test_reconciliation_forwards_configured_secret_registry(monkeypatch):
             == "reconcile-source-key-token"
         )
     store.get_record.assert_called_once_with("CUSTOM_REPO_PAT_KEY", task_id="matched-task")
+
+
+def test_reconciliation_passes_repository_spec_to_token_resolver():
+    task = MagicMock()
+    task.id = "matched-task"
+    task.secrets = {}
+    task.secret_refs = []
+    task.repo_url = "https://github.com/Acme/Widget.git"
+    with (
+        patch(
+            "orchestrator.github_delivery_reconciliation.PostgresEphemeralSecretStore",
+            return_value=MagicMock(),
+        ),
+        patch(
+            "orchestrator.github_delivery_reconciliation.resolve_repository_github_token",
+            return_value="app-token",
+        ) as resolve_token,
+    ):
+        assert _task_github_token(MagicMock(), task) == "app-token"
+    assert resolve_token.call_args.kwargs["repo_spec"] == "Acme/Widget"

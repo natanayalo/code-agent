@@ -35,6 +35,11 @@ def _task_github_token(
         secret_refs=task.secret_refs,
         secret_store=store,
         secret_registry=secret_registry,
+        repo_spec=(
+            github_repo_spec_from_url(task.repo_url)
+            if isinstance(getattr(task, "repo_url", None), str) and task.repo_url
+            else None
+        ),
     )
 
 
