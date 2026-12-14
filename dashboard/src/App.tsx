@@ -101,7 +101,7 @@ function DashboardContent() {
         onRefresh={refetch}
       />
 
-      <main className={`dashboard-content ${selectedTaskId ? 'dashboard-content-with-panel' : ''}`}>
+      <div className={`dashboard-board-region ${selectedTaskId ? 'dashboard-content-with-panel' : ''}`}>
         <div className="dashboard-content-inner">
           <TaskBoard
             tasks={tasks}
@@ -124,7 +124,7 @@ function DashboardContent() {
             }}
           />
         </div>
-      </main>
+      </div>
     </DashboardLayout>
   );
 }

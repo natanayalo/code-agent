@@ -1,7 +1,7 @@
 import React from 'react';
 import { ShieldAlert, XCircle, CheckCircle2 } from 'lucide-react';
 import { api } from '../services/api';
-import { TaskSnapshot, TaskSummarySnapshot } from '../types/task';
+import { TaskSnapshot, TaskSummarySnapshot, isTerminalTaskStatus } from '../types/task';
 
 interface TaskApprovalSectionProps {
   task: TaskSnapshot | TaskSummarySnapshot;
@@ -23,7 +23,7 @@ export function TaskApprovalSection({ task, onRefresh, className = "" }: TaskApp
   const [isDeciding, setIsDeciding] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
 
-  if (task.approval_status !== 'pending') {
+  if (task.approval_status !== 'pending' || isTerminalTaskStatus(task.status)) {
     return null;
   }
 

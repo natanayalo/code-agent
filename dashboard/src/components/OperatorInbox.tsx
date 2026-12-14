@@ -6,8 +6,15 @@ import {
   AlertCircle,
   CheckCircle2,
   Clock,
+  ChevronDown,
+  ChevronUp,
 } from 'lucide-react';
-import { InteractionInboxCard, TaskSummarySnapshot, TaskStatus } from '../types/task';
+import {
+  InteractionInboxCard,
+  TaskSummarySnapshot,
+  TaskStatus,
+  isTerminalTaskStatus,
+} from '../types/task';
 import { api } from '../services/api';
 import { isValidHttpUrl } from '../utils/formatters';
 
@@ -30,6 +37,12 @@ const getDeliveryActionPriority = (task: TaskSummarySnapshot): number => {
 
 const getSafeNextAction = (meta: TaskSummarySnapshot['delivery_metadata']) => {
   if (!meta) return 'No delivery action required';
+  if (meta.pr_state === 'merged') {
+    return 'Pull request merged';
+  }
+  if (meta.pr_state === 'closed') {
+    return 'Pull request closed';
+  }
   if (meta.ci_status === 'failed') {
     const failedJobs =
       Array.isArray(meta.ci_failed_jobs) && meta.ci_failed_jobs.length > 0
@@ -45,9 +58,6 @@ const getSafeNextAction = (meta: TaskSummarySnapshot['delivery_metadata']) => {
       return 'CI passed — review draft PR on GitHub when ready';
     }
     return 'CI passed — ready for operator review on GitHub';
-  }
-  if (meta.pr_state === 'merged') {
-    return 'Pull request merged';
   }
   if (!meta.pr_url && meta.pr_number == null && !meta.ci_status) {
     return 'Draft PR has not been created yet — task in progress or delivery pending';
@@ -68,6 +78,13 @@ const getCiBadgeClass = (ciStatus: string | null | undefined): string => {
   }
 };
 
+const getPrBadgeClass = (meta: NonNullable<TaskSummarySnapshot['delivery_metadata']>): string => {
+  if (meta.pr_draft) return 'pr-draft';
+  if (meta.pr_state === 'merged') return 'pr-merged';
+  if (meta.pr_state === 'closed') return 'pr-closed';
+  return 'pr-open';
+};
+
 export function OperatorInbox({
   interactions,
   selectedTaskId,
@@ -77,6 +94,7 @@ export function OperatorInbox({
 }: OperatorInboxProps) {
   const [replayingId, setReplayingId] = useState<string | null>(null);
   const [replayError, setReplayError] = useState<{ [taskId: string]: string }>({});
+  const [showArchived, setShowArchived] = useState(false);
 
   const deliveryTasks = React.useMemo(() => {
     return tasks
@@ -92,6 +110,26 @@ export function OperatorInbox({
       })
       .sort((a, b) => getDeliveryActionPriority(a) - getDeliveryActionPriority(b));
   }, [tasks]);
+
+  const activeDeliveryTasks = React.useMemo(
+    () =>
+      deliveryTasks.filter(
+        (t) =>
+          t.delivery_metadata?.pr_state !== 'merged' &&
+          t.delivery_metadata?.pr_state !== 'closed'
+      ),
+    [deliveryTasks]
+  );
+
+  const archivedDeliveryTasks = React.useMemo(
+    () =>
+      deliveryTasks.filter(
+        (t) =>
+          t.delivery_metadata?.pr_state === 'merged' ||
+          t.delivery_metadata?.pr_state === 'closed'
+      ),
+    [deliveryTasks]
+  );
 
   const handleReplay = async (taskId: string) => {
     if (replayingId) return;
@@ -110,7 +148,127 @@ export function OperatorInbox({
     }
   };
 
-  const totalCount = interactions.length + deliveryTasks.length;
+  const renderDeliveryCard = (task: TaskSummarySnapshot) => {
+    const meta = task.delivery_metadata!;
+    const isSelected = selectedTaskId === task.task_id;
+    const isTerminal = isTerminalTaskStatus(task.status);
+    const failedCheck = meta.check_runs?.find(
+      (c) =>
+        c.conclusion === 'failure' ||
+        c.conclusion === 'timed_out' ||
+        c.conclusion === 'cancelled'
+    );
+
+    return (
+      <li
+        key={task.task_id}
+        className={`operator-inbox-delivery-card ${isSelected ? 'selected' : ''}`}
+      >
+        <div className="operator-inbox-delivery-header">
+          <span
+            className="operator-inbox-text operator-inbox-delivery-title"
+            title={task.task_text}
+          >
+            {task.task_text}
+          </span>
+          <div className="operator-inbox-badges">
+            {meta.pr_number != null && (
+              <span className={`pr-badge ${getPrBadgeClass(meta)}`}>
+                <GitPullRequest size={12} />
+                {meta.pr_draft
+                  ? `Draft PR #${meta.pr_number}`
+                  : `PR #${meta.pr_number}${meta.pr_state ? ` (${meta.pr_state})` : ''}`}
+              </span>
+            )}
+            {meta.ci_status && (
+              <span className={getCiBadgeClass(meta.ci_status)}>
+                {meta.ci_status === 'passed' && <CheckCircle2 size={12} />}
+                {meta.ci_status === 'failed' && <AlertCircle size={12} />}
+                {meta.ci_status === 'pending' && <Clock size={12} />}
+                CI: {meta.ci_status}
+              </span>
+            )}
+          </div>
+        </div>
+
+        <div className="operator-inbox-next-action">
+          {getSafeNextAction(meta)}
+        </div>
+
+        {replayError[task.task_id] && (
+          <div className="card-error-text">
+            {replayError[task.task_id]}
+          </div>
+        )}
+
+        <div className="operator-inbox-actions">
+          <div className="operator-inbox-links">
+            {meta.source_issue_url && isValidHttpUrl(meta.source_issue_url) && (
+              <a
+                href={meta.source_issue_url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="btn-link"
+              >
+                Issue #{meta.source_issue_number ?? ''}
+                <ExternalLink size={12} />
+              </a>
+            )}
+            {meta.pr_url && isValidHttpUrl(meta.pr_url) && (
+              <a
+                href={meta.pr_url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="btn-link"
+              >
+                PR #{meta.pr_number ?? ''}
+                <ExternalLink size={12} />
+              </a>
+            )}
+            {failedCheck?.html_url && isValidHttpUrl(failedCheck.html_url) && (
+              <a
+                href={failedCheck.html_url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="btn-link text-error"
+              >
+                View Check ({failedCheck.name})
+                <ExternalLink size={12} />
+              </a>
+            )}
+          </div>
+
+          <div className="operator-inbox-buttons">
+            <button
+              type="button"
+              onClick={() => onOpenTask(task.task_id)}
+              className="btn-secondary-sm"
+            >
+              Inspect Task
+            </button>
+            {isTerminal &&
+              meta.pr_state !== 'merged' &&
+              (meta.ci_status === 'failed' || task.status === TaskStatus.FAILED) && (
+                <button
+                  type="button"
+                  onClick={() => handleReplay(task.task_id)}
+                  disabled={replayingId === task.task_id}
+                  className="btn-secondary-sm btn-replay"
+                >
+                  <RotateCcw
+                    size={12}
+                    className={replayingId === task.task_id ? 'spin' : ''}
+                  />
+                  Replay Task
+                </button>
+              )}
+          </div>
+        </div>
+      </li>
+    );
+  };
+
+  const totalCount = interactions.length + activeDeliveryTasks.length;
 
   return (
     <section className="glass-panel operator-inbox">
@@ -118,7 +276,8 @@ export function OperatorInbox({
         <h3>Operator Inbox</h3>
         <span>
           {interactions.length} pending interaction{interactions.length === 1 ? '' : 's'}
-          {deliveryTasks.length > 0 && ` · ${deliveryTasks.length} PR/CI item${deliveryTasks.length === 1 ? '' : 's'}`}
+          {activeDeliveryTasks.length > 0 &&
+            ` · ${activeDeliveryTasks.length} PR/CI item${activeDeliveryTasks.length === 1 ? '' : 's'}`}
         </span>
       </div>
 
@@ -162,134 +321,35 @@ export function OperatorInbox({
             </div>
           )}
 
-          {deliveryTasks.length > 0 && (
+          {activeDeliveryTasks.length > 0 && (
             <div className="operator-inbox-group">
               <div className="operator-inbox-subheading">
                 <GitPullRequest size={14} />
-                <span>Pull Request & CI Delivery ({deliveryTasks.length})</span>
+                <span>Pull Request & CI Delivery ({activeDeliveryTasks.length})</span>
               </div>
               <ul className="operator-inbox-delivery-list">
-                {deliveryTasks.map((task) => {
-                  const meta = task.delivery_metadata!;
-                  const isSelected = selectedTaskId === task.task_id;
-                  const isTerminal =
-                    task.status === TaskStatus.COMPLETED ||
-                    task.status === TaskStatus.FAILED ||
-                    task.status === TaskStatus.CANCELLED;
-                  const failedCheck = meta.check_runs?.find(
-                    (c) =>
-                      c.conclusion === 'failure' ||
-                      c.conclusion === 'timed_out' ||
-                      c.conclusion === 'cancelled'
-                  );
-
-                  return (
-                    <li
-                      key={task.task_id}
-                      className={`operator-inbox-delivery-card ${isSelected ? 'selected' : ''}`}
-                    >
-                      <div className="operator-inbox-delivery-header">
-                        <span className="operator-inbox-text truncate" title={task.task_text}>
-                          {task.task_text}
-                        </span>
-                        <div className="operator-inbox-badges">
-                          {meta.pr_number != null && (
-                            <span
-                              className={`pr-badge ${meta.pr_draft ? 'pr-draft' : meta.pr_state === 'merged' ? 'pr-merged' : 'pr-open'}`}
-                            >
-                              <GitPullRequest size={12} />
-                              {meta.pr_draft
-                                ? `Draft PR #${meta.pr_number}`
-                                : `PR #${meta.pr_number}${meta.pr_state ? ` (${meta.pr_state})` : ''}`}
-                            </span>
-                          )}
-                          {meta.ci_status && (
-                            <span className={getCiBadgeClass(meta.ci_status)}>
-                              {meta.ci_status === 'passed' && <CheckCircle2 size={12} />}
-                              {meta.ci_status === 'failed' && <AlertCircle size={12} />}
-                              {meta.ci_status === 'pending' && <Clock size={12} />}
-                              CI: {meta.ci_status}
-                            </span>
-                          )}
-                        </div>
-                      </div>
-
-                      <div className="operator-inbox-next-action">
-                        {getSafeNextAction(meta)}
-                      </div>
-
-                      {replayError[task.task_id] && (
-                        <div className="card-error-text">
-                          {replayError[task.task_id]}
-                        </div>
-                      )}
-
-                      <div className="operator-inbox-actions">
-                        <div className="operator-inbox-links">
-                          {meta.source_issue_url && isValidHttpUrl(meta.source_issue_url) && (
-                            <a
-                              href={meta.source_issue_url}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="btn-link"
-                            >
-                              Issue #{meta.source_issue_number ?? ''}
-                              <ExternalLink size={12} />
-                            </a>
-                          )}
-                          {meta.pr_url && isValidHttpUrl(meta.pr_url) && (
-                            <a
-                              href={meta.pr_url}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="btn-link"
-                            >
-                              PR #{meta.pr_number ?? ''}
-                              <ExternalLink size={12} />
-                            </a>
-                          )}
-                          {failedCheck?.html_url && isValidHttpUrl(failedCheck.html_url) && (
-                            <a
-                              href={failedCheck.html_url}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="btn-link text-error"
-                            >
-                              View Check ({failedCheck.name})
-                              <ExternalLink size={12} />
-                            </a>
-                          )}
-                        </div>
-
-                        <div className="operator-inbox-buttons">
-                          <button
-                            type="button"
-                            onClick={() => onOpenTask(task.task_id)}
-                            className="btn-secondary-sm"
-                          >
-                            Inspect Task
-                          </button>
-                          {isTerminal && (meta.ci_status === 'failed' || task.status === TaskStatus.FAILED) && (
-                            <button
-                              type="button"
-                              onClick={() => handleReplay(task.task_id)}
-                              disabled={replayingId === task.task_id}
-                              className="btn-secondary-sm btn-replay"
-                            >
-                              <RotateCcw
-                                size={12}
-                                className={replayingId === task.task_id ? 'spin' : ''}
-                              />
-                              Replay Task
-                            </button>
-                          )}
-                        </div>
-                      </div>
-                    </li>
-                  );
-                })}
+                {activeDeliveryTasks.map(renderDeliveryCard)}
               </ul>
             </div>
+          )}
+        </div>
+      )}
+
+      {archivedDeliveryTasks.length > 0 && (
+        <div className="operator-inbox-archived">
+          <button
+            type="button"
+            className="operator-inbox-archived-toggle"
+            aria-expanded={showArchived}
+            onClick={() => setShowArchived((prev) => !prev)}
+          >
+            {showArchived ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+            <span>Recently Merged ({archivedDeliveryTasks.length})</span>
+          </button>
+          {showArchived && (
+            <ul className="operator-inbox-delivery-list">
+              {archivedDeliveryTasks.map(renderDeliveryCard)}
+            </ul>
           )}
         </div>
       )}

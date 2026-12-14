@@ -38,6 +38,25 @@ describe('Header', () => {
     expect(screen.getByRole('link', { name: /Tasks/i })).not.toHaveClass('active');
   });
 
+  it('groups brand and logout button inside dashboard-header-top above mobile navigation', () => {
+    const { container } = render(
+      <MemoryRouter>
+        <Header auth={{ authenticated: true, logout: vi.fn() }} />
+      </MemoryRouter>
+    );
+
+    const topRow = container.querySelector('.dashboard-header-top');
+    const brand = container.querySelector('.dashboard-header-brand');
+    const logoutBtn = container.querySelector('.header-logout-button');
+    const mobileNav = container.querySelector('.mobile-route-nav');
+
+    expect(topRow).toBeInTheDocument();
+    expect(topRow).toContainElement(brand as HTMLElement);
+    expect(topRow).toContainElement(logoutBtn as HTMLElement);
+    expect(topRow).not.toContainElement(mobileNav as HTMLElement);
+    expect(mobileNav?.parentElement).toHaveClass('dashboard-header');
+  });
+
   it('renders authenticated logout action and guards duplicate clicks', async () => {
     let resolveLogout: () => void = () => {};
     const logout = vi.fn(

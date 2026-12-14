@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { formatLabel, isValidHttpUrl } from './formatters';
+import { formatLabel, isValidHttpUrl, summarizeTaskPrompt } from './formatters';
 
 describe('formatters', () => {
   describe('formatLabel', () => {
@@ -37,6 +37,59 @@ describe('formatters', () => {
       expect(isValidHttpUrl('')).toBe(false);
       expect(isValidHttpUrl(null)).toBe(false);
       expect(isValidHttpUrl(undefined)).toBe(false);
+    });
+  });
+
+  describe('summarizeTaskPrompt', () => {
+    it('returns empty summary and isTruncated=false for empty or whitespace input', () => {
+      expect(summarizeTaskPrompt('')).toEqual({ summary: '', isTruncated: false });
+      expect(summarizeTaskPrompt('   \n\t  ')).toEqual({ summary: '', isTruncated: false });
+    });
+
+    it('keeps short single-line prompts untruncated while stripping inline backticks', () => {
+      expect(summarizeTaskPrompt('Fix `foo` bug in parser')).toEqual({
+        summary: 'Fix foo bug in parser',
+        isTruncated: false,
+      });
+    });
+
+    it('strips markdown headings, list markers, and fenced code blocks and marks multiline prompts truncated', () => {
+      const prompt = [
+        '# Fix authentication bug',
+        '- Check `session.ts`',
+        '* Add tests',
+        '```ts',
+        'const valid = true;',
+        '```',
+      ].join('\n');
+
+      expect(summarizeTaskPrompt(prompt)).toEqual({
+        summary: 'Fix authentication bug Check session.ts Add tests const valid = true;',
+        isTruncated: true,
+      });
+    });
+
+    it('marks single-line prompts with fenced code blocks as truncated', () => {
+      expect(summarizeTaskPrompt('Run ```npm test``` now')).toEqual({
+        summary: 'Run npm test now',
+        isTruncated: true,
+      });
+    });
+
+    it('truncates long prompts cleanly at a word boundary and appends ellipsis', () => {
+      const prompt = 'Investigate the intermittent dashboard layout overflow when rendering long prompts across narrow viewports';
+      const result = summarizeTaskPrompt(prompt, 50);
+      expect(result.isTruncated).toBe(true);
+      expect(result.summary).toBe('Investigate the intermittent dashboard layout…');
+      expect(result.summary.length).toBeLessThanOrEqual(51);
+    });
+
+    it('slices at maxChars when a single long token has no spaces', () => {
+      const longToken = 'a'.repeat(40);
+      expect(summarizeTaskPrompt(longToken, 15)).toEqual({
+        summary: `${'a'.repeat(15)}…`,
+        isTruncated: true,
+      });
     });
   });
 });

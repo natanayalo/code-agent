@@ -253,11 +253,18 @@ describe('TaskBoard', () => {
     expect(screen.queryByText('Unknown Status Task')).toBeNull();
   });
 
-  it('forces tasks awaiting approval into the Active column', () => {
-    const approvalTask = {
-      task_id: 'approval-1',
-      task_text: 'Awaiting Approval',
-      status: TaskStatus.COMPLETED, // Even if marked completed, if approval is pending it stays active
+  it('forces non-terminal tasks awaiting approval into the Active column', () => {
+    const pendingTask = {
+      task_id: 'approval-pending',
+      task_text: 'Pending Approval',
+      status: TaskStatus.PENDING,
+      approval_status: 'pending',
+      created_at: new Date().toISOString(),
+    };
+    const inProgressTask = {
+      task_id: 'approval-in-progress',
+      task_text: 'In Progress Approval',
+      status: TaskStatus.IN_PROGRESS,
       approval_status: 'pending',
       created_at: new Date().toISOString(),
     };
@@ -265,7 +272,7 @@ describe('TaskBoard', () => {
     render(
       <TaskBoard
         // @ts-expect-error: testing pending approval logic
-        tasks={[approvalTask]}
+        tasks={[pendingTask, inProgressTask]}
         loading={false}
         isFetching={false}
         error={null}
@@ -274,7 +281,62 @@ describe('TaskBoard', () => {
     );
 
     const activeColumn = screen.getByText('Active').closest('.board-column')!;
-    expect(within(activeColumn as HTMLElement).getByText('Awaiting Approval')).toBeInTheDocument();
+    expect(within(activeColumn as HTMLElement).getByText('Pending Approval')).toBeInTheDocument();
+    expect(within(activeColumn as HTMLElement).getByText('In Progress Approval')).toBeInTheDocument();
+    expect(within(activeColumn as HTMLElement).getAllByRole('button', { name: 'Approve' })).toHaveLength(2);
+    expect(within(activeColumn as HTMLElement).getAllByRole('button', { name: 'Reject' })).toHaveLength(2);
+  });
+
+  it('keeps terminal tasks with stale pending approval in their terminal columns without approval controls', () => {
+    const terminalTasks = [
+      {
+        task_id: 'stale-completed',
+        task_text: 'Stale Completed Task',
+        status: TaskStatus.COMPLETED,
+        approval_status: 'pending',
+        created_at: new Date().toISOString(),
+      },
+      {
+        task_id: 'stale-failed',
+        task_text: 'Stale Failed Task',
+        status: TaskStatus.FAILED,
+        approval_status: 'pending',
+        created_at: new Date().toISOString(),
+      },
+      {
+        task_id: 'stale-cancelled',
+        task_text: 'Stale Cancelled Task',
+        status: TaskStatus.CANCELLED,
+        approval_status: 'pending',
+        created_at: new Date().toISOString(),
+      },
+    ];
+
+    render(
+      <TaskBoard
+        // @ts-expect-error: testing stale pending approval on terminal tasks
+        tasks={terminalTasks}
+        loading={false}
+        isFetching={false}
+        error={null}
+        refetch={mockRefetch}
+      />
+    );
+
+    const activeColumn = screen.getByText('Active').closest('.board-column')!;
+    const completedColumn = screen.getByText('Completed').closest('.board-column')!;
+    const failedColumn = screen.getByText('Failed').closest('.board-column')!;
+
+    expect(within(activeColumn as HTMLElement).queryByText('Stale Completed Task')).toBeNull();
+    expect(within(activeColumn as HTMLElement).queryByText('Stale Failed Task')).toBeNull();
+    expect(within(activeColumn as HTMLElement).queryByText('Stale Cancelled Task')).toBeNull();
+
+    expect(within(completedColumn as HTMLElement).getByText('Stale Completed Task')).toBeInTheDocument();
+    expect(within(failedColumn as HTMLElement).getByText('Stale Failed Task')).toBeInTheDocument();
+    expect(within(failedColumn as HTMLElement).getByText('Stale Cancelled Task')).toBeInTheDocument();
+
+    expect(screen.queryByRole('button', { name: 'Approve' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Reject' })).toBeNull();
   });
 
   it('uses one shared replay-overrides modal instance', () => {
