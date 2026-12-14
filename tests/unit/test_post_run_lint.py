@@ -208,12 +208,12 @@ def test_detect_post_run_lint_commands_uses_makefile_targets(tmp_path: Path) -> 
 
     commands = detect_post_run_lint_commands(
         repo_path=tmp_path,
-        files_changed=["workers/codex_cli_worker.py", "workers/gemini_cli_worker.py"],
+        files_changed=["workers/codex_cli_worker.py", "workers/antigravity_cli_worker.py"],
     )
 
     assert commands == [
-        "make format FILES='workers/codex_cli_worker.py workers/gemini_cli_worker.py'",
-        "make lint FILES='workers/codex_cli_worker.py workers/gemini_cli_worker.py'",
+        "make format FILES='workers/codex_cli_worker.py workers/antigravity_cli_worker.py'",
+        "make lint FILES='workers/codex_cli_worker.py workers/antigravity_cli_worker.py'",
     ]
 
 
@@ -557,7 +557,10 @@ def test_apply_post_run_lint_refresh_uses_fallback_when_session_collect_is_empty
     monkeypatch.setattr("workers.post_run_lint.collect_changed_files", lambda *args, **kwargs: [])
     monkeypatch.setattr(
         "workers.post_run_lint.collect_changed_files_from_repo_path",
-        lambda *args, **kwargs: ["workers/codex_cli_worker.py", "workers/gemini_cli_worker.py"],
+        lambda *args, **kwargs: [
+            "workers/codex_cli_worker.py",
+            "workers/antigravity_cli_worker.py",
+        ],
     )
 
     files_changed, lint_result, lint_artifacts = apply_post_run_lint_format(
@@ -572,7 +575,7 @@ def test_apply_post_run_lint_refresh_uses_fallback_when_session_collect_is_empty
     assert files_changed == [
         "README.md",
         "workers/codex_cli_worker.py",
-        "workers/gemini_cli_worker.py",
+        "workers/antigravity_cli_worker.py",
     ]
     assert lint_result["status"] == "passed"
     assert len(lint_artifacts) == 0

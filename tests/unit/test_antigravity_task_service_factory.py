@@ -7,7 +7,7 @@ from pathlib import Path
 
 from apps.api.progress import create_outbound_http_clients
 from apps.api.task_service_factory import build_task_service_from_env
-from workers import AntigravityCliRuntimeAdapter, GeminiCliWorker
+from workers import AntigravityCliRuntimeAdapter, AntigravityCliWorker
 
 
 def _close_outbound_http_clients(outbound_http_clients) -> None:
@@ -42,7 +42,7 @@ def test_build_task_service_from_env_builds_antigravity_worker_when_configured(
 
     try:
         assert service is not None
-        assert isinstance(service.worker.get_worker("antigravity"), GeminiCliWorker)
+        assert isinstance(service.worker.get_worker("antigravity"), AntigravityCliWorker)
         assert isinstance(
             service.worker.get_worker("antigravity").runtime_adapter, AntigravityCliRuntimeAdapter
         )
@@ -82,7 +82,7 @@ def test_build_task_service_from_env_treats_legacy_gemini_bin_agy_as_antigravity
 
     try:
         assert service is not None
-        assert isinstance(service.worker.get_worker("antigravity"), GeminiCliWorker)
+        assert isinstance(service.worker.get_worker("antigravity"), AntigravityCliWorker)
         assert isinstance(
             service.worker.get_worker("antigravity").runtime_adapter, AntigravityCliRuntimeAdapter
         )
@@ -116,7 +116,7 @@ def test_build_task_service_builds_antigravity_when_only_effort_configured(
 
     try:
         assert service is not None
-        assert isinstance(service.worker.get_worker("antigravity"), GeminiCliWorker)
+        assert isinstance(service.worker.get_worker("antigravity"), AntigravityCliWorker)
         adapter = service.worker.get_worker("antigravity").runtime_adapter
         assert isinstance(adapter, AntigravityCliRuntimeAdapter)
         assert adapter.reasoning_effort == "high"

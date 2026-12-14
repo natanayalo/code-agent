@@ -1,4 +1,4 @@
-"""Gemini CLI worker backed by the shared CLI runtime."""
+"""Antigravity CLI worker backed by the shared CLI runtime."""
 
 from __future__ import annotations
 
@@ -94,7 +94,7 @@ def _workspace_task_id(request: WorkerRequest) -> str:
     if request.task_id:
         return request.task_id
     source = request.session_id or request.task_text
-    return f"gemini-cli-{_slugify(source)}"
+    return f"antigravity-cli-{_slugify(source)}"
 
 
 def _is_gemini_api_key_secret(definition: Any | None) -> bool:
@@ -151,7 +151,7 @@ def _register_antigravity_token_fields(redactor: SecretRedactor, token: str) -> 
             redactor.register(value)
 
 
-def _prepare_workspace_gemini_home(
+def _prepare_workspace_antigravity_home(
     *,
     workspace_path: Path,
     source_gemini_home: Path | None = None,
@@ -235,7 +235,7 @@ def _apply_cleanup_outcome(result: WorkerResult, *, workspace_deleted: bool) -> 
     summary = (
         f"{result.summary.rstrip('.')} Workspace cleaned up per policy."
         if result.summary
-        else "GeminiCliWorker cleaned up the workspace per policy."
+        else "AntigravityCliWorker cleaned up the workspace per policy."
     )
     return result.model_copy(
         update={
@@ -309,7 +309,7 @@ def _workspace_error_result(
 ) -> WorkerResult:
     """Log a workspace-scoped failure and map it into the worker contract."""
     logger.exception(
-        "Gemini CLI worker failed inside a provisioned workspace",
+        "Antigravity CLI worker failed inside a provisioned workspace",
         extra={
             "session_id": request.session_id,
             "workspace_id": workspace.workspace_id,
@@ -325,8 +325,8 @@ def _workspace_error_result(
     )
 
 
-class GeminiCliWorkerNativeMixin:
-    """Extracted mixin methods for Gemini CLI worker."""
+class AntigravityCliWorkerNativeMixin:
+    """Extracted mixin methods for Antigravity CLI worker."""
 
     def _is_antigravity_native_adapter(self) -> bool:
         """Return whether this worker is backed by the Antigravity CLI adapter."""

@@ -10,6 +10,21 @@ from workers import ArtifactReference, WorkerRequest, WorkerResult
 from workers.antigravity_cli_worker_native import (
     _migrated_mcp_config,
 )
+from workers.antigravity_cli_worker_support import (
+    _apply_cleanup_outcome as gemini_apply_cleanup_outcome,
+)
+from workers.antigravity_cli_worker_support import (
+    _next_action_hint as gemini_next_action_hint,
+)
+from workers.antigravity_cli_worker_support import (
+    _slugify as gemini_slugify,
+)
+from workers.antigravity_cli_worker_support import (
+    _workspace_artifacts as gemini_workspace_artifacts,
+)
+from workers.antigravity_cli_worker_support import (
+    _workspace_task_id as gemini_workspace_task_id,
+)
 from workers.cli_runtime_types import CliRuntimeExecutionResult
 from workers.codex_cli_worker_native import (
     _apply_cleanup_outcome as codex_apply_cleanup_outcome,
@@ -26,21 +41,6 @@ from workers.codex_cli_worker_native import (
 from workers.codex_cli_worker_native import (
     _workspace_task_id as codex_workspace_task_id,
 )
-from workers.gemini_cli_worker_native import (
-    _apply_cleanup_outcome as gemini_apply_cleanup_outcome,
-)
-from workers.gemini_cli_worker_native import (
-    _next_action_hint as gemini_next_action_hint,
-)
-from workers.gemini_cli_worker_native import (
-    _slugify as gemini_slugify,
-)
-from workers.gemini_cli_worker_native import (
-    _workspace_artifacts as gemini_workspace_artifacts,
-)
-from workers.gemini_cli_worker_native import (
-    _workspace_task_id as gemini_workspace_task_id,
-)
 
 
 def test_slugify():
@@ -54,7 +54,7 @@ def test_workspace_task_id():
 
     req_with_session = WorkerRequest(session_id="session-123", task_text="text")
     assert codex_workspace_task_id(req_with_session) == "codex-cli-session-123"
-    assert gemini_workspace_task_id(req_with_session) == "gemini-cli-session-123"
+    assert gemini_workspace_task_id(req_with_session) == "antigravity-cli-session-123"
 
 
 def test_workspace_artifacts():

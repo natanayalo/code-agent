@@ -9,7 +9,7 @@ from sandbox.redact import SecretRedactor
 from tests.unit.test_antigravity_cli_worker_native import _make_worker
 from workers import AntigravityCliRuntimeAdapter
 from workers.antigravity_cli_worker_native import prepare_antigravity_workspace_migration
-from workers.gemini_cli_worker_native import (
+from workers.antigravity_cli_worker_support import (
     _antigravity_provider_dir,
     _register_antigravity_token_fields,
 )

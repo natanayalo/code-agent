@@ -439,7 +439,7 @@ def test_openrouter_cli_worker_accumulates_lint_artifacts_across_fix_loops(tmp_p
                 ],
             ),
             (
-                ["workers/openrouter_cli_worker.py", "workers/gemini_cli_worker.py"],
+                ["workers/openrouter_cli_worker.py", "workers/antigravity_cli_worker.py"],
                 {
                     "ran": True,
                     "status": "warning",

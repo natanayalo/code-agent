@@ -17,9 +17,9 @@ from sandbox import (
     WorkspaceManagerError,
 )
 from tools import DEFAULT_TOOL_REGISTRY
-from workers import GeminiCliWorker, WorkerRequest
+from workers import AntigravityCliWorker, WorkerRequest
+from workers.antigravity_cli_worker import _workspace_task_id
 from workers.cli_runtime import CliRuntimeMessage, CliRuntimeStep
-from workers.gemini_cli_worker import _workspace_task_id
 from workers.native_agent_runner import NativeAgentRunResult
 
 
@@ -97,7 +97,7 @@ def _make_workspace(tmp_path: Path) -> WorkspaceHandle:
     (repo_path / "AGENTS.md").write_text("# Agents\n", encoding="utf-8")
     return WorkspaceHandle(
         workspace_id="ws-gemini-test",
-        task_id="gemini-cli-test-task",
+        task_id="antigravity-cli-test-task",
         workspace_path=tmp_path,
         repo_path=repo_path,
         repo_url="https://example.com/repo.git",
@@ -139,7 +139,7 @@ def test_gemini_cli_worker_runs_successfully(tmp_path: Path) -> None:
             CliRuntimeStep(kind="final", final_output="All done."),
         ]
     )
-    worker = GeminiCliWorker(
+    worker = AntigravityCliWorker(
         runtime_adapter=adapter,
         workspace_manager=_FakeWorkspaceManager(workspace),
         container_manager=_FakeContainerManager(container),
@@ -167,7 +167,7 @@ def test_gemini_cli_worker_errors_without_repo_url(tmp_path: Path) -> None:
     workspace = _make_workspace(tmp_path)
     container = _make_container(workspace)
     adapter = _ScriptedAdapter([])
-    worker = GeminiCliWorker(
+    worker = AntigravityCliWorker(
         runtime_adapter=adapter,
         workspace_manager=_FakeWorkspaceManager(workspace),
         container_manager=_FakeContainerManager(container),
@@ -193,7 +193,7 @@ def test_gemini_validate_request_phase_returns_none_for_valid_repo_url(tmp_path:
     """The request-validation phase should pass through when repo_url is present."""
     workspace = _make_workspace(tmp_path)
     container = _make_container(workspace)
-    worker = GeminiCliWorker(
+    worker = AntigravityCliWorker(
         runtime_adapter=_ScriptedAdapter([]),
         workspace_manager=_FakeWorkspaceManager(workspace),
         container_manager=_FakeContainerManager(container),
@@ -220,7 +220,7 @@ def test_gemini_cli_worker_errors_when_workspace_provisioning_fails(tmp_path: Pa
 
     workspace = _make_workspace(tmp_path)
     container = _make_container(workspace)
-    worker = GeminiCliWorker(
+    worker = AntigravityCliWorker(
         runtime_adapter=_ScriptedAdapter([]),
         workspace_manager=_FailingWorkspaceManager(),
         container_manager=_FakeContainerManager(container),
@@ -240,7 +240,7 @@ def test_gemini_cli_worker_workspace_task_id_uses_gemini_prefix(tmp_path: Path) 
     """Workspace task IDs should carry the gemini-cli prefix."""
     request = WorkerRequest(task_text="build the feature", repo_url="https://example.com/repo")
     task_id = _workspace_task_id(request)
-    assert task_id.startswith("gemini-cli-")
+    assert task_id.startswith("antigravity-cli-")
 
 
 def test_gemini_cli_worker_uses_session_id_in_workspace_task_id() -> None:
@@ -251,7 +251,7 @@ def test_gemini_cli_worker_uses_session_id_in_workspace_task_id() -> None:
         repo_url="https://example.com/repo",
     )
     task_id = _workspace_task_id(request)
-    assert task_id.startswith("gemini-cli-")
+    assert task_id.startswith("antigravity-cli-")
     assert "session" in task_id
 
 
@@ -281,7 +281,7 @@ def test_gemini_cli_worker_cleanup_applied_on_success(tmp_path: Path) -> None:
         }
     )
     adapter = _ScriptedAdapter([CliRuntimeStep(kind="final", final_output="Done.")])
-    worker = GeminiCliWorker(
+    worker = AntigravityCliWorker(
         runtime_adapter=adapter,
         workspace_manager=_DeletingManager(workspace),
         container_manager=_FakeContainerManager(container),
@@ -307,7 +307,7 @@ def test_gemini_cli_worker_stops_container_when_setup_fails_after_start(tmp_path
     def _failing_session_factory(_, **__):
         raise OSError("session init failed")
 
-    worker = GeminiCliWorker(
+    worker = AntigravityCliWorker(
         runtime_adapter=_ScriptedAdapter([]),
         workspace_manager=_FakeWorkspaceManager(workspace),
         container_manager=container_manager,
@@ -342,14 +342,14 @@ def test_gemini_cli_worker_warns_when_legacy_tool_loop_mode_is_used(tmp_path: Pa
             ),
         }
     )
-    worker = GeminiCliWorker(
+    worker = AntigravityCliWorker(
         runtime_adapter=adapter,
         workspace_manager=workspace_manager,
         container_manager=container_manager,
         session_factory=lambda _, **__: session,
     )
 
-    with patch("workers.gemini_cli_worker.logger.warning") as warning_logger:
+    with patch("workers.antigravity_cli_worker.logger.warning") as warning_logger:
         result = asyncio.run(
             worker.run(
                 WorkerRequest(
@@ -374,7 +374,7 @@ def test_gemini_cli_worker_supports_specialist_runtime_modes(tmp_path: Path) -> 
     container = _make_container(workspace)
     workspace_manager = _FakeWorkspaceManager(workspace)
     container_manager = _FakeContainerManager(container)
-    worker = GeminiCliWorker(
+    worker = AntigravityCliWorker(
         runtime_adapter=_ScriptedAdapter([]),
         workspace_manager=workspace_manager,
         container_manager=container_manager,
@@ -392,7 +392,7 @@ def test_gemini_cli_worker_supports_specialist_runtime_modes(tmp_path: Path) -> 
     )
 
     with patch(
-        "workers.gemini_cli_worker_native.run_native_agent",
+        "workers.antigravity_cli_worker_support.run_native_agent",
         return_value=native_result,
     ) as _:
         result = asyncio.run(
@@ -416,7 +416,7 @@ def test_gemini_cli_worker_runtime_error_is_mapped_to_workspace_error(tmp_path: 
     container = _make_container(workspace)
     workspace_manager = _FakeWorkspaceManager(workspace)
     container_manager = _FakeContainerManager(container)
-    worker = GeminiCliWorker(
+    worker = AntigravityCliWorker(
         runtime_adapter=_ScriptedAdapter([]),
         workspace_manager=workspace_manager,
         container_manager=container_manager,
@@ -451,7 +451,7 @@ def test_gemini_cli_worker_auto_enables_network(tmp_path: Path) -> None:
     # Use a tool that requires network
     from tools import EXECUTE_GITHUB_TOOL_NAME, ToolPermissionLevel
 
-    worker = GeminiCliWorker(
+    worker = AntigravityCliWorker(
         runtime_adapter=_ScriptedAdapter([CliRuntimeStep(kind="final", final_output="done")]),
         workspace_manager=_FakeWorkspaceManager(workspace),
         container_manager=container_manager,
@@ -489,7 +489,7 @@ def test_gemini_cli_worker_resolves_legacy_adapter_truthfully(tmp_path: Path) ->
     # Legacy adapter with model set
     adapter_with_model = _ScriptedAdapter([])
     adapter_with_model.model = "gemini-1.5-pro"
-    worker_with_model = GeminiCliWorker(
+    worker_with_model = AntigravityCliWorker(
         runtime_adapter=adapter_with_model,
         workspace_manager=_FakeWorkspaceManager(workspace),
         container_manager=_FakeContainerManager(container),
@@ -504,7 +504,7 @@ def test_gemini_cli_worker_resolves_legacy_adapter_truthfully(tmp_path: Path) ->
 
     # Legacy adapter without model
     adapter_without_model = _ScriptedAdapter([])
-    worker_without_model = GeminiCliWorker(
+    worker_without_model = AntigravityCliWorker(
         runtime_adapter=adapter_without_model,
         workspace_manager=_FakeWorkspaceManager(workspace),
         container_manager=_FakeContainerManager(container),
@@ -525,7 +525,7 @@ def test_gemini_cli_worker_partial_override_preserves_adapter_reasoning_effort(
 
     native_adapter = AntigravityCliRuntimeAdapter()
     native_adapter.reasoning_effort = "low"
-    worker = GeminiCliWorker(
+    worker = AntigravityCliWorker(
         runtime_adapter=native_adapter,
         workspace_manager=_FakeWorkspaceManager(workspace),
         container_manager=_FakeContainerManager(container),

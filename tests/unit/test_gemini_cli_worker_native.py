@@ -17,12 +17,12 @@ from sandbox import (
     WorkspaceHandle,
 )
 from tools import DEFAULT_TOOL_REGISTRY
-from workers import GeminiCliWorker, WorkerRequest, WorkerResult
+from workers import AntigravityCliWorker, WorkerRequest, WorkerResult
 from workers.antigravity_cli_adapter import AntigravityCliRuntimeAdapter
+from workers.antigravity_cli_worker import _prepare_workspace_antigravity_home
+from workers.antigravity_cli_worker_support import AntigravityCliWorkerNativeMixin
 from workers.base import ArtifactReference
 from workers.cli_runtime import CliRuntimeMessage, CliRuntimeSettings, CliRuntimeStep
-from workers.gemini_cli_worker import _prepare_workspace_gemini_home
-from workers.gemini_cli_worker_native import GeminiCliWorkerNativeMixin
 from workers.native_agent_runner import NativeAgentRunResult
 
 
@@ -80,7 +80,7 @@ class _ScriptedAdapter:
         return self._steps.pop(0)
 
 
-class _BareNativeMixin(GeminiCliWorkerNativeMixin):
+class _BareNativeMixin(AntigravityCliWorkerNativeMixin):
     def __init__(self) -> None:
         self.runtime_adapter = _ScriptedAdapter([])
 
@@ -105,7 +105,7 @@ def _make_workspace(tmp_path: Path) -> WorkspaceHandle:
     (repo_path / "AGENTS.md").write_text("# Agents\n", encoding="utf-8")
     return WorkspaceHandle(
         workspace_id="ws-gemini-test",
-        task_id="gemini-cli-test-task",
+        task_id="antigravity-cli-test-task",
         workspace_path=tmp_path,
         repo_path=repo_path,
         repo_url="https://example.com/repo.git",
@@ -134,7 +134,7 @@ def test_gemini_cli_worker_runs_native_agent_mode_when_requested(tmp_path: Path)
     container = _make_container(workspace)
     workspace_manager = _FakeWorkspaceManager(workspace)
     container_manager = _FakeContainerManager(container)
-    worker = GeminiCliWorker(
+    worker = AntigravityCliWorker(
         runtime_adapter=adapter,
         workspace_manager=workspace_manager,
         container_manager=container_manager,
@@ -165,7 +165,7 @@ def test_gemini_cli_worker_runs_native_agent_mode_when_requested(tmp_path: Path)
     )
 
     with patch(
-        "workers.gemini_cli_worker_native.run_native_agent",
+        "workers.antigravity_cli_worker_support.run_native_agent",
         return_value=native_result,
     ) as run_native:
         result = asyncio.run(
@@ -215,7 +215,7 @@ def test_gemini_cli_worker_native_mode_honors_read_only_constraint(tmp_path: Pat
     container = _make_container(workspace)
     workspace_manager = _FakeWorkspaceManager(workspace)
     container_manager = _FakeContainerManager(container)
-    worker = GeminiCliWorker(
+    worker = AntigravityCliWorker(
         runtime_adapter=adapter,
         workspace_manager=workspace_manager,
         container_manager=container_manager,
@@ -236,7 +236,7 @@ def test_gemini_cli_worker_native_mode_honors_read_only_constraint(tmp_path: Pat
     )
 
     with patch(
-        "workers.gemini_cli_worker_native.run_native_agent",
+        "workers.antigravity_cli_worker_support.run_native_agent",
         return_value=native_result,
     ) as run_native:
         result = asyncio.run(
@@ -272,7 +272,7 @@ def test_gemini_cli_worker_native_mode_resolves_task_model_override(tmp_path: Pa
     token_path = provider_home / "antigravity-cli" / "antigravity-oauth-token"
     token_path.parent.mkdir(parents=True)
     token_path.write_text('{"token":{"access_token":"test-access","refresh_token":"test-refresh"}}')
-    worker = GeminiCliWorker(
+    worker = AntigravityCliWorker(
         runtime_adapter=AntigravityCliRuntimeAdapter(
             executable="agy",
             env={"GEMINI_HOME": str(provider_home)},
@@ -289,7 +289,7 @@ def test_gemini_cli_worker_native_mode_resolves_task_model_override(tmp_path: Pa
         timed_out=False,
     )
     with patch(
-        "workers.gemini_cli_worker_native.run_native_agent",
+        "workers.antigravity_cli_worker_support.run_native_agent",
         return_value=native_result,
     ):
         result = asyncio.run(
@@ -317,7 +317,7 @@ def test_gemini_cli_worker_native_mode_resolves_task_model_override(tmp_path: Pa
 
 def test_gemini_native_runtime_keeps_memory_with_system_prompt_override(tmp_path: Path) -> None:
     workspace = _make_workspace(tmp_path)
-    worker = GeminiCliWorker(
+    worker = AntigravityCliWorker(
         runtime_adapter=_ScriptedAdapter([]),
         workspace_manager=_FakeWorkspaceManager(workspace),
         container_manager=_FakeContainerManager(_make_container(workspace)),
@@ -335,7 +335,7 @@ def test_gemini_native_runtime_keeps_memory_with_system_prompt_override(tmp_path
             ]
         },
     )
-    with patch("workers.gemini_cli_worker_native.run_native_agent") as run_native:
+    with patch("workers.antigravity_cli_worker_support.run_native_agent") as run_native:
         run_native.return_value = NativeAgentRunResult(
             status="success",
             summary="done",
@@ -360,13 +360,13 @@ def test_gemini_native_runtime_keeps_memory_with_system_prompt_override(tmp_path
 
 def test_gemini_cli_worker_native_pre_execution_cancellation(tmp_path: Path) -> None:
     workspace = _make_workspace(tmp_path)
-    worker = GeminiCliWorker(
+    worker = AntigravityCliWorker(
         runtime_adapter=AntigravityCliRuntimeAdapter(),
         workspace_manager=_FakeWorkspaceManager(workspace),
         container_manager=_FakeContainerManager(_make_container(workspace)),
     )
     request = WorkerRequest(task_text="cancel test", repo_url="https://example.com/repo.git")
-    with patch("workers.gemini_cli_worker_native.run_native_agent") as run_native:
+    with patch("workers.antigravity_cli_worker_support.run_native_agent") as run_native:
         result = worker._execute_native_runtime(
             request,
             workspace=workspace,
@@ -385,7 +385,7 @@ def test_gemini_cli_worker_native_pre_execution_cancellation(tmp_path: Path) -> 
 
 def test_gemini_native_prompt_includes_schema_and_planner_role(tmp_path: Path) -> None:
     workspace = _make_workspace(tmp_path)
-    worker = GeminiCliWorker(
+    worker = AntigravityCliWorker(
         workspace_manager=_FakeWorkspaceManager(workspace),
         container_manager=_FakeContainerManager(_make_container(workspace)),
         runtime_adapter=_ScriptedAdapter([CliRuntimeStep(kind="final", final_output="done")]),
@@ -433,14 +433,14 @@ def test_gemini_native_mixin_defaults_missing_native_sandbox_flag(tmp_path: Path
     assert result.budget_usage["native_agent"]["sandbox_enabled"] is True
 
 
-def test_prepare_workspace_gemini_home_creates_workspace_mapping(tmp_path: Path) -> None:
+def test_prepare_workspace_antigravity_home_creates_workspace_mapping(tmp_path: Path) -> None:
     workspace_path = tmp_path / "workspace"
     source_gemini_home = tmp_path / "root-gemini"
     workspace_path.mkdir(parents=True)
     source_gemini_home.mkdir(parents=True)
     (source_gemini_home / "settings.json").write_text('{"auth":"ok"}', encoding="utf-8")
 
-    _prepare_workspace_gemini_home(
+    _prepare_workspace_antigravity_home(
         workspace_path=workspace_path,
         source_gemini_home=source_gemini_home,
     )
@@ -450,7 +450,9 @@ def test_prepare_workspace_gemini_home_creates_workspace_mapping(tmp_path: Path)
     assert (target / "settings.json").read_text(encoding="utf-8") == '{"auth":"ok"}'
 
 
-def test_prepare_workspace_gemini_home_uses_gemini_home_env(tmp_path: Path, monkeypatch) -> None:
+def test_prepare_workspace_antigravity_home_uses_gemini_home_env(
+    tmp_path: Path, monkeypatch
+) -> None:
     workspace_path = tmp_path / "workspace"
     source_gemini_home = tmp_path / "custom-gemini-home"
     workspace_path.mkdir(parents=True)
@@ -458,14 +460,14 @@ def test_prepare_workspace_gemini_home_uses_gemini_home_env(tmp_path: Path, monk
     (source_gemini_home / "settings.json").write_text('{"auth":"env"}', encoding="utf-8")
     monkeypatch.setenv("GEMINI_HOME", str(source_gemini_home))
 
-    _prepare_workspace_gemini_home(workspace_path=workspace_path)
+    _prepare_workspace_antigravity_home(workspace_path=workspace_path)
 
     target = workspace_path / ".agent_home" / ".gemini"
     assert target.exists()
     assert (target / "settings.json").read_text(encoding="utf-8") == '{"auth":"env"}'
 
 
-def test_prepare_workspace_gemini_home_repairs_stale_target_missing_settings(
+def test_prepare_workspace_antigravity_home_repairs_stale_target_missing_settings(
     tmp_path: Path,
 ) -> None:
     workspace_path = tmp_path / "workspace"
@@ -478,7 +480,7 @@ def test_prepare_workspace_gemini_home_repairs_stale_target_missing_settings(
     stale_target.mkdir(parents=True)
     (stale_target / "history").mkdir(parents=True)
 
-    _prepare_workspace_gemini_home(
+    _prepare_workspace_antigravity_home(
         workspace_path=workspace_path,
         source_gemini_home=source_gemini_home,
     )
@@ -493,7 +495,7 @@ def test_gemini_cli_worker_run_prepares_workspace_home_before_native_dispatch(
 ) -> None:
     workspace = _make_workspace(tmp_path)
     container = _make_container(workspace)
-    worker = GeminiCliWorker(
+    worker = AntigravityCliWorker(
         runtime_adapter=_ScriptedAdapter([]),
         workspace_manager=_FakeWorkspaceManager(workspace),
         container_manager=_FakeContainerManager(container),
@@ -501,7 +503,7 @@ def test_gemini_cli_worker_run_prepares_workspace_home_before_native_dispatch(
     )
 
     with (
-        patch("workers.gemini_cli_worker._prepare_workspace_gemini_home") as prepare_home,
+        patch("workers.antigravity_cli_worker._prepare_workspace_antigravity_home") as prepare_home,
         patch.object(
             worker,
             "_execute_native_runtime",
@@ -529,7 +531,7 @@ def test_gemini_cli_worker_run_prepares_workspace_home_for_blank_scratch_namespa
     """A blank namespace is not an isolated fan-out namespace."""
     workspace = _make_workspace(tmp_path)
     container = _make_container(workspace)
-    worker = GeminiCliWorker(
+    worker = AntigravityCliWorker(
         runtime_adapter=_ScriptedAdapter([]),
         workspace_manager=_FakeWorkspaceManager(workspace),
         container_manager=_FakeContainerManager(container),
@@ -537,7 +539,7 @@ def test_gemini_cli_worker_run_prepares_workspace_home_for_blank_scratch_namespa
     )
 
     with (
-        patch("workers.gemini_cli_worker._prepare_workspace_gemini_home") as prepare_home,
+        patch("workers.antigravity_cli_worker._prepare_workspace_antigravity_home") as prepare_home,
         patch.object(
             worker,
             "_execute_native_runtime",
@@ -566,7 +568,7 @@ def test_gemini_cli_worker_run_skips_workspace_home_for_scratch_node(
     """Fan-out nodes keep provider state in their external scratch namespace."""
     workspace = _make_workspace(tmp_path)
     container = _make_container(workspace)
-    worker = GeminiCliWorker(
+    worker = AntigravityCliWorker(
         runtime_adapter=_ScriptedAdapter([]),
         workspace_manager=_FakeWorkspaceManager(workspace),
         container_manager=_FakeContainerManager(container),
@@ -574,7 +576,7 @@ def test_gemini_cli_worker_run_skips_workspace_home_for_scratch_node(
     )
 
     with (
-        patch("workers.gemini_cli_worker._prepare_workspace_gemini_home") as prepare_home,
+        patch("workers.antigravity_cli_worker._prepare_workspace_antigravity_home") as prepare_home,
         patch.object(
             worker,
             "_execute_native_runtime",
@@ -603,7 +605,7 @@ def test_legacy_gemini_cli_runtime_adapter_truthful_metadata(tmp_path: Path) -> 
     workspace = _make_workspace(tmp_path)
     # Case 1: Explicit model on adapter
     adapter_with_model = GeminiCliRuntimeAdapter(model="gemini-1.5-pro")
-    worker = GeminiCliWorker(
+    worker = AntigravityCliWorker(
         runtime_adapter=adapter_with_model,
         workspace_manager=_FakeWorkspaceManager(workspace),
         container_manager=_FakeContainerManager(_make_container(workspace)),
@@ -620,7 +622,7 @@ def test_legacy_gemini_cli_runtime_adapter_truthful_metadata(tmp_path: Path) -> 
         duration_seconds=1,
         timed_out=False,
     )
-    with patch("workers.gemini_cli_worker_native.run_native_agent") as run_native:
+    with patch("workers.antigravity_cli_worker_support.run_native_agent") as run_native:
         run_native.return_value = fake_native_res
         result = worker._execute_native_runtime(
             request,
@@ -642,12 +644,12 @@ def test_legacy_gemini_cli_runtime_adapter_truthful_metadata(tmp_path: Path) -> 
 
     # Case 2: Unconfigured model on adapter
     adapter_no_model = GeminiCliRuntimeAdapter(model=None)
-    worker2 = GeminiCliWorker(
+    worker2 = AntigravityCliWorker(
         runtime_adapter=adapter_no_model,
         workspace_manager=_FakeWorkspaceManager(workspace),
         container_manager=_FakeContainerManager(_make_container(workspace)),
     )
-    with patch("workers.gemini_cli_worker_native.run_native_agent") as run_native:
+    with patch("workers.antigravity_cli_worker_support.run_native_agent") as run_native:
         run_native.return_value = fake_native_res
         result2 = worker2._execute_native_runtime(
             request,

@@ -17,6 +17,7 @@ from workers.agent_event import (
 )
 from workers.agent_event_normalizer import NormalizationStats
 from workers.antigravity_cli_adapter import AntigravityCliRuntimeAdapter
+from workers.antigravity_cli_worker import AntigravityCliWorker
 from workers.base import (
     SUPPORTED_WORKER_TYPES,
     ArtifactReference,
@@ -45,7 +46,6 @@ from workers.codex_cli_worker import CodexCliWorker
 from workers.codex_exec_adapter import CodexExecCliRuntimeAdapter
 from workers.facade import WorkerFacade
 from workers.gemini_cli_adapter import GeminiCliRuntimeAdapter
-from workers.gemini_cli_worker import GeminiCliWorker
 from workers.model_config import (
     resolve_antigravity_model_execution,
     resolve_codex_model_execution,
@@ -81,7 +81,7 @@ __all__ = [
     "FileChanged",
     "MaintenanceRequest",
     "GeminiCliRuntimeAdapter",
-    "GeminiCliWorker",
+    "AntigravityCliWorker",
     "ModelExecutionMetadata",
     "NativeAgentRunRequest",
     "NativeAgentRunResult",

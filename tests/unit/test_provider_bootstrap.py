@@ -15,7 +15,7 @@ from sandbox.provider_bootstrap import (
     resolve_codex_provider_dir,
 )
 from workers.antigravity_cli_adapter import AntigravityCliRuntimeAdapter
-from workers.gemini_cli_worker_native import _antigravity_provider_dir
+from workers.antigravity_cli_worker_support import _antigravity_provider_dir
 
 
 def _write_antigravity_token(provider_dir: Path) -> None:

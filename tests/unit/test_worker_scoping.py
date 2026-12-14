@@ -15,9 +15,9 @@ from tools import (
     ToolRegistry,
     ToolSideEffectLevel,
 )
+from workers.antigravity_cli_worker import AntigravityCliWorker
 from workers.base import WorkerRequest, WorkerResult
 from workers.codex_cli_worker import CodexCliWorker
-from workers.gemini_cli_worker import GeminiCliWorker
 
 
 def _create_mock_ws():
@@ -49,7 +49,7 @@ def _create_mock_result():
 
 
 def test_gemini_worker_honors_request_tools_scoping() -> None:
-    """GeminiCliWorker should only inject secrets for the tools specified in the request."""
+    """AntigravityCliWorker should only inject secrets for the tools specified in the request."""
     tool_a = ToolDefinition(
         name="tool_a",
         description="Tool A",
@@ -80,7 +80,7 @@ def test_gemini_worker_honors_request_tools_scoping() -> None:
     registry = ToolRegistry(tools=(tool_a, tool_b, tool_bash))
 
     mock_adapter = MagicMock()
-    worker = GeminiCliWorker(runtime_adapter=mock_adapter, tool_registry=registry)
+    worker = AntigravityCliWorker(runtime_adapter=mock_adapter, tool_registry=registry)
 
     request = WorkerRequest(
         task_text="Run tool A",

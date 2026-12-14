@@ -8,8 +8,8 @@ import pytest
 
 from orchestrator.state import OrchestratorState
 from orchestrator.verification import run_independent_verifier
+from workers.antigravity_cli_worker_support import AntigravityCliWorkerNativeMixin
 from workers.base import Worker, WorkerResult
-from workers.gemini_cli_worker_native import GeminiCliWorkerNativeMixin
 from workers.native_agent_runner import NativeAgentRunRequest, run_native_agent
 
 
@@ -49,7 +49,7 @@ class NativeFixtureWorker(Worker):
                 )
             )
         self.native_result = result
-        kind = GeminiCliWorkerNativeMixin()._native_failure_kind(result)
+        kind = AntigravityCliWorkerNativeMixin()._native_failure_kind(result)
         return WorkerResult(
             status=result.status,
             summary=result.summary,

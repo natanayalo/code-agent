@@ -19,7 +19,12 @@ from apps.api.task_service_factory import (
     build_task_service_from_env,
 )
 from orchestrator.brain import RuleBasedOrchestratorBrain
-from workers import CodexCliWorker, CodexExecCliRuntimeAdapter, GeminiCliWorker, OpenRouterCliWorker
+from workers import (
+    AntigravityCliWorker,
+    CodexCliWorker,
+    CodexExecCliRuntimeAdapter,
+    OpenRouterCliWorker,
+)
 
 
 def _close_outbound_http_clients(outbound_http_clients) -> None:
@@ -230,7 +235,7 @@ def test_build_task_service_from_env_propagates_gemini_native_sandbox_toggle(
 
     try:
         assert service is not None
-        assert isinstance(service.worker.get_worker("antigravity"), GeminiCliWorker)
+        assert isinstance(service.worker.get_worker("antigravity"), AntigravityCliWorker)
         assert service.worker.get_worker("antigravity").native_sandbox_enabled is False
     finally:
         _close_outbound_http_clients(outbound_http_clients)
@@ -344,7 +349,7 @@ def test_build_task_service_from_env_uses_default_workspace_root_when_unset(
 
 
 def test_build_task_service_from_env_builds_gemini_worker_when_configured(tmp_path: Path) -> None:
-    """When Gemini env vars are set the service should wire a GeminiCliWorker."""
+    """When Gemini env vars are set the service should wire a AntigravityCliWorker."""
     database_path = tmp_path / "code-agent.db"
     outbound_http_clients = create_outbound_http_clients()
     service = build_task_service_from_env(
@@ -358,7 +363,7 @@ def test_build_task_service_from_env_builds_gemini_worker_when_configured(tmp_pa
 
     try:
         assert service is not None
-        assert isinstance(service.worker.get_worker("antigravity"), GeminiCliWorker)
+        assert isinstance(service.worker.get_worker("antigravity"), AntigravityCliWorker)
         assert service.worker.get_worker("antigravity").default_runtime_mode == "native_agent"
     finally:
         _close_outbound_http_clients(outbound_http_clients)
@@ -384,7 +389,7 @@ def test_build_task_service_from_env_ignores_deprecated_gemini_tool_loop_default
 
     try:
         assert service is not None
-        assert isinstance(service.worker.get_worker("antigravity"), GeminiCliWorker)
+        assert isinstance(service.worker.get_worker("antigravity"), AntigravityCliWorker)
         assert service.worker.get_worker("antigravity").default_runtime_mode == "native_agent"
         assert "antigravity-native-executor" in service.worker_profiles
         assert "antigravity-tool-loop-executor" not in service.worker_profiles
@@ -440,7 +445,7 @@ def test_build_task_service_from_env_ignores_gemini_legacy_tool_loop_profiles_wh
 
     try:
         assert service is not None
-        assert isinstance(service.worker.get_worker("antigravity"), GeminiCliWorker)
+        assert isinstance(service.worker.get_worker("antigravity"), AntigravityCliWorker)
         assert service.worker.get_worker("antigravity").default_runtime_mode == "native_agent"
         assert "antigravity-native-executor" in service.worker_profiles
         assert "antigravity-tool-loop-executor" not in service.worker_profiles

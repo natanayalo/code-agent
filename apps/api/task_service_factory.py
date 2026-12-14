@@ -33,10 +33,10 @@ from sandbox.secrets import (
 from sandbox.workspace import default_workspace_root
 from workers import (
     AntigravityCliRuntimeAdapter,
+    AntigravityCliWorker,
     CodexCliWorker,
     CodexExecCliRuntimeAdapter,
     GeminiCliRuntimeAdapter,
-    GeminiCliWorker,
     OpenRouterCliRuntimeAdapter,
     OpenRouterCliWorker,
     ShellWorker,
@@ -373,7 +373,7 @@ def _build_gemini_worker(
     container_manager: DockerSandboxContainerManager,
     ephemeral_store: EphemeralSecretStore,
     secret_registry: SecretRegistry | None = None,
-) -> GeminiCliWorker | None:
+) -> AntigravityCliWorker | None:
     legacy_gemini_bin = resolved_env.get(GEMINI_EXECUTABLE_ENV_VAR)
     legacy_bin_requests_antigravity = (
         Path(legacy_gemini_bin).name in ANTIGRAVITY_LEGACY_GEMINI_EXECUTABLE_NAMES
@@ -411,7 +411,7 @@ def _build_gemini_worker(
     native_sandbox_value = resolved_env.get(native_sandbox_env_var)
     if antigravity_configured and native_sandbox_value is None:
         native_sandbox_value = resolved_env.get(GEMINI_NATIVE_SANDBOX_ENABLED_ENV_VAR)
-    return GeminiCliWorker(
+    return AntigravityCliWorker(
         runtime_adapter=runtime_adapter,
         container_manager=container_manager,
         ephemeral_store=ephemeral_store,
@@ -529,7 +529,7 @@ def _resolve_workspace_root(resolved_env: Mapping[str, str]) -> Path:
 
 def _setup_worker_profiles(
     resolved_env: Mapping[str, str],
-    gemini_worker: GeminiCliWorker | None,
+    gemini_worker: AntigravityCliWorker | None,
     openrouter_worker: OpenRouterCliWorker | None,
 ) -> dict[str, WorkerProfile] | None:
     # Worker profiles are permanently enabled
@@ -567,7 +567,7 @@ def _build_brain_provider(
     enable_orchestrator_brain: bool,
     enable_improvement_llm_scoring: bool,
     codex_worker: CodexCliWorker,
-    gemini_worker: GeminiCliWorker | None,
+    gemini_worker: AntigravityCliWorker | None,
     openrouter_worker: OpenRouterCliWorker | None,
 ) -> RuleBasedOrchestratorBrain | None:
     # Orchestrator brain is permanently enabled

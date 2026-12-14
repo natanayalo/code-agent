@@ -16,7 +16,7 @@ from sandbox import (
     WorkspaceHandle,
 )
 from tools import DEFAULT_TOOL_REGISTRY
-from workers import GeminiCliWorker, WorkerRequest
+from workers import AntigravityCliWorker, WorkerRequest
 from workers.base import ArtifactReference
 from workers.cli_runtime import CliRuntimeMessage, CliRuntimeSettings, CliRuntimeStep
 
@@ -183,7 +183,7 @@ def test_gemini_cli_worker_self_review_with_findings(tmp_path: Path) -> None:
             ),
         ]
     )
-    worker = GeminiCliWorker(
+    worker = AntigravityCliWorker(
         runtime_adapter=adapter,
         workspace_manager=_FakeWorkspaceManager(workspace),
         container_manager=_FakeContainerManager(container),
@@ -207,7 +207,7 @@ def test_gemini_cli_worker_checks_cancel_before_self_review(tmp_path: Path) -> N
     container = _make_container(workspace)
     session = _make_default_session(container)
     adapter = _ScriptedAdapter([CliRuntimeStep(kind="final", final_output="Done")])
-    worker = GeminiCliWorker(
+    worker = AntigravityCliWorker(
         runtime_adapter=adapter,
         workspace_manager=_FakeWorkspaceManager(workspace),
         container_manager=_FakeContainerManager(container),
@@ -252,7 +252,7 @@ def test_gemini_cli_worker_accumulates_lint_artifacts_across_fix_loops(tmp_path:
             ),
         ]
     )
-    worker = GeminiCliWorker(
+    worker = AntigravityCliWorker(
         runtime_adapter=adapter,
         workspace_manager=_FakeWorkspaceManager(workspace),
         container_manager=_FakeContainerManager(container),
@@ -264,7 +264,7 @@ def test_gemini_cli_worker_accumulates_lint_artifacts_across_fix_loops(tmp_path:
         "workers.runtime_executor.collect_changed_files_and_apply_post_run_lint_format",
         side_effect=[
             (
-                ["workers/gemini_cli_worker.py"],
+                ["workers/antigravity_cli_worker.py"],
                 {
                     "ran": True,
                     "status": "passed",
@@ -279,7 +279,7 @@ def test_gemini_cli_worker_accumulates_lint_artifacts_across_fix_loops(tmp_path:
                 ],
             ),
             (
-                ["workers/gemini_cli_worker.py", "workers/openrouter_cli_worker.py"],
+                ["workers/antigravity_cli_worker.py", "workers/openrouter_cli_worker.py"],
                 {
                     "ran": True,
                     "status": "warning",
@@ -323,7 +323,7 @@ def test_gemini_cli_worker_self_review_exhausts_budget(tmp_path: Path) -> None:
             # but budget is 0 so it won't even call the adapter for fix loop!
         ]
     )
-    worker = GeminiCliWorker(
+    worker = AntigravityCliWorker(
         runtime_adapter=adapter,
         workspace_manager=_FakeWorkspaceManager(workspace),
         container_manager=_FakeContainerManager(container),

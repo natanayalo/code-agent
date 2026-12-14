@@ -14,12 +14,12 @@ from workers.antigravity_cli_adapter import (
     ANTIGRAVITY_EXECUTABLE_ENV_VAR,
     AntigravityCliRuntimeAdapter,
 )
+from workers.antigravity_cli_worker import AntigravityCliWorker
 from workers.antigravity_event_normalizer import AntigravityStreamNormalizer
 from workers.base import WorkerRequest
 from workers.cli_runtime import CliRuntimeSettings
 from workers.codex_cli_worker import CodexCliWorker
 from workers.codex_event_normalizer import CodexStreamNormalizer
-from workers.gemini_cli_worker import GeminiCliWorker
 
 
 def _make_dummy_workspace(tmp_path: Path) -> WorkspaceHandle:
@@ -90,7 +90,7 @@ def test_codex_worker_flag_wiring_disabled(tmp_path: Path):
 def test_gemini_worker_flag_wiring_enabled(tmp_path: Path):
     workspace = _make_dummy_workspace(tmp_path)
     adapter = _setup_antigravity_auth(tmp_path)
-    worker = GeminiCliWorker(
+    worker = AntigravityCliWorker(
         runtime_adapter=adapter,
         tool_registry=DEFAULT_TOOL_REGISTRY,
         native_event_capture_enabled=True,
@@ -112,7 +112,7 @@ def test_gemini_worker_flag_wiring_enabled(tmp_path: Path):
 def test_gemini_worker_flag_wiring_disabled(tmp_path: Path):
     workspace = _make_dummy_workspace(tmp_path)
     adapter = _setup_antigravity_auth(tmp_path)
-    worker = GeminiCliWorker(
+    worker = AntigravityCliWorker(
         runtime_adapter=adapter,
         tool_registry=DEFAULT_TOOL_REGISTRY,
         native_event_capture_enabled=False,

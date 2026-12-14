@@ -5,14 +5,14 @@ from unittest.mock import MagicMock
 
 from sandbox.secrets import SecretExposurePolicy, SecretRef
 from sandbox.workspace import WorkspaceCleanupPolicy, WorkspaceHandle
+from workers.antigravity_cli_worker_support import AntigravityCliWorkerNativeMixin
 from workers.base import WorkerRequest, WorkerRuntimeMode
 from workers.cli_runtime_types import CliRuntimeSettings
-from workers.gemini_cli_worker_native import GeminiCliWorkerNativeMixin
 from workers.native_agent_runner import NativeAgentRunRequest
 
 
-def test_prepare_workspace_gemini_home_oserror_fallback(monkeypatch, tmp_path):
-    class FakeGeminiWorker(GeminiCliWorkerNativeMixin):
+def test_prepare_workspace_antigravity_home_oserror_fallback(monkeypatch, tmp_path):
+    class FakeGeminiWorker(AntigravityCliWorkerNativeMixin):
         def __init__(self):
             pass
 
@@ -38,14 +38,14 @@ def test_prepare_workspace_gemini_home_oserror_fallback(monkeypatch, tmp_path):
     monkeypatch.setattr(Path, "exists", fake_exists)
     monkeypatch.setattr(Path, "expanduser", lambda x: x)
 
-    from workers.gemini_cli_worker_native import _prepare_workspace_gemini_home
+    from workers.antigravity_cli_worker_support import _prepare_workspace_antigravity_home
 
     # Should safely swallow OSError and not crash
-    _prepare_workspace_gemini_home(workspace_path=request.workspace_path)
+    _prepare_workspace_antigravity_home(workspace_path=request.workspace_path)
 
 
 def test_gemini_native_prepare_request_secret_refs(monkeypatch, tmp_path):
-    class FakeGeminiWorker(GeminiCliWorkerNativeMixin):
+    class FakeGeminiWorker(AntigravityCliWorkerNativeMixin):
         def __init__(self):
             pass
 

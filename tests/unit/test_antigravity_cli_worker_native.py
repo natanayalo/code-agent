@@ -7,7 +7,7 @@ from pathlib import Path
 
 from db.enums import WorkerRuntimeMode
 from sandbox import WorkspaceCleanupPolicy, WorkspaceHandle
-from workers import AntigravityCliRuntimeAdapter, GeminiCliWorker, WorkerRequest
+from workers import AntigravityCliRuntimeAdapter, AntigravityCliWorker, WorkerRequest
 from workers.antigravity_cli_worker_native import (
     AntigravityCommandConfig,
     _copy_file_if_missing,
@@ -58,13 +58,13 @@ def _make_worker(
     *,
     tool_permission: str = "proceed-in-sandbox",
     native_sandbox_enabled: bool = True,
-) -> tuple[GeminiCliWorker, WorkspaceHandle]:
+) -> tuple[AntigravityCliWorker, WorkspaceHandle]:
     workspace = _make_workspace(tmp_path)
     provider_home = tmp_path / "provider-home"
     token_path = provider_home / "antigravity-cli" / "antigravity-oauth-token"
     token_path.parent.mkdir(parents=True)
     token_path.write_text('{"token":{"access_token":"test-access","refresh_token":"test-refresh"}}')
-    worker = GeminiCliWorker(
+    worker = AntigravityCliWorker(
         runtime_adapter=AntigravityCliRuntimeAdapter(
             executable="/opt/bin/agy",
             model="gemini-3-pro",

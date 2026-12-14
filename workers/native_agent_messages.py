@@ -105,7 +105,7 @@ def _extract_final_message(raw_text: str) -> str | None:
             if raw_value is None:
                 continue
 
-            # Handle structured error payloads (parity with previous GeminiCliWorker logic)
+            # Handle structured error payloads (parity with previous AntigravityCliWorker logic)
             if field_name == "error" and isinstance(raw_value, dict):
                 err_type = raw_value.get("type")
                 err_msg = raw_value.get("message")

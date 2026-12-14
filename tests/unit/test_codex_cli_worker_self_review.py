@@ -396,7 +396,7 @@ def test_codex_cli_worker_accumulates_lint_artifacts_across_fix_loops(tmp_path: 
                 ],
             ),
             (
-                ["workers/codex_cli_worker.py", "workers/gemini_cli_worker.py"],
+                ["workers/codex_cli_worker.py", "workers/antigravity_cli_worker.py"],
                 _make_lint_result("warning", ["second pass warning"]),
                 [
                     ArtifactReference(

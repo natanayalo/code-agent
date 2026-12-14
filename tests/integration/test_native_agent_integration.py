@@ -32,15 +32,15 @@ from tests.unit.test_gemini_cli_worker import (
     _make_container,
     _make_workspace,
 )
+from workers.antigravity_cli_worker import AntigravityCliWorker
 from workers.base import WorkerRequest
 from workers.codex_event_normalizer import CodexStreamNormalizer
-from workers.gemini_cli_worker import GeminiCliWorker
 from workers.native_agent_runner import NativeAgentRunRequest, run_native_agent
 
 
 @pytest.mark.asyncio
 async def test_native_agent_integration_flow(tmp_path: Path):
-    """Verify integration between GeminiCliWorker and NativeAgentRunner."""
+    """Verify integration between AntigravityCliWorker and NativeAgentRunner."""
     workspace = _make_workspace(tmp_path)
 
     # Create a fake Gemini CLI binary
@@ -63,7 +63,7 @@ sys.exit(0)
     gemini_bin.write_text(script, encoding="utf-8")
     gemini_bin.chmod(gemini_bin.stat().st_mode | stat.S_IEXEC)
 
-    worker = GeminiCliWorker(
+    worker = AntigravityCliWorker(
         runtime_adapter=MagicMock(env={}, executable="gemini", model="gemini-pro"),
         workspace_manager=_FakeWorkspaceManager(workspace),
         container_manager=_FakeContainerManager(_make_container(workspace)),
@@ -72,7 +72,7 @@ sys.exit(0)
     )
 
     # We need to ensure the worker uses our fake binary.
-    # GeminiCliWorker builds the command using 'gemini'.
+    # AntigravityCliWorker builds the command using 'gemini'.
     # We'll patch the environment used by run_native_agent.
 
     with pytest.MonkeyPatch.context() as mp:
@@ -94,11 +94,11 @@ sys.exit(0)
             task_text="Refactor this",
             repo_url="https://example.com/repo.git",
             runtime_mode=WorkerRuntimeMode.NATIVE_AGENT,
-            # We can't easily override the binary name in GeminiCliWorker without patching
+            # We can't easily override the binary name in AntigravityCliWorker without patching
         )
 
         with patch.object(
-            GeminiCliWorker,
+            AntigravityCliWorker,
             "_build_native_command",
             return_value=[str(gemini_bin), "--output-format", "json"],
         ):
@@ -135,7 +135,7 @@ sys.exit(1)
     gemini_bin.write_text(script, encoding="utf-8")
     gemini_bin.chmod(gemini_bin.stat().st_mode | stat.S_IEXEC)
 
-    worker = GeminiCliWorker(
+    worker = AntigravityCliWorker(
         runtime_adapter=MagicMock(env={}, executable="gemini", model="gemini-pro"),
         workspace_manager=_FakeWorkspaceManager(workspace),
         container_manager=_FakeContainerManager(_make_container(workspace)),
@@ -163,7 +163,7 @@ sys.exit(1)
         )
 
         with patch.object(
-            GeminiCliWorker,
+            AntigravityCliWorker,
             "_build_native_command",
             return_value=[str(gemini_bin), "--output-format", "json"],
         ):

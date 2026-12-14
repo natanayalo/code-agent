@@ -1,4 +1,4 @@
-"""Gemini CLI worker backed by the shared CLI runtime."""
+"""Antigravity CLI worker backed by the shared CLI runtime."""
 
 from __future__ import annotations
 
@@ -32,6 +32,13 @@ from tools import (
     ToolRegistry,
     UnknownToolError,
 )
+from workers.antigravity_cli_worker_support import (
+    AntigravityCliWorkerNativeMixin,
+    _apply_cleanup_outcome,
+    _prepare_workspace_antigravity_home,
+    _workspace_error_result,
+    _workspace_task_id,
+)
 from workers.async_runner import run_sync_with_cancellable_executor
 from workers.base import (
     ModelExecutionMetadata,
@@ -46,13 +53,6 @@ from workers.cli_runtime import (
     ShellSessionProtocol,
     settings_from_budget,
 )
-from workers.gemini_cli_worker_native import (
-    GeminiCliWorkerNativeMixin,
-    _apply_cleanup_outcome,
-    _prepare_workspace_gemini_home,
-    _workspace_error_result,
-    _workspace_task_id,
-)
 from workers.model_config import (
     resolve_antigravity_model_execution,
     stamp_native_agent_model_execution,
@@ -62,11 +62,11 @@ from workers.sandbox_adapter import SandboxSessionAdapter, ShellSessionFactory
 
 logger = logging.getLogger(__name__)
 
-DEFAULT_GEMINI_NATIVE_SANDBOX_ENABLED = True
-DEFAULT_GEMINI_NATIVE_APPROVAL_MODE = "default"
+DEFAULT_ANTIGRAVITY_NATIVE_SANDBOX_ENABLED = True
+DEFAULT_ANTIGRAVITY_NATIVE_APPROVAL_MODE = "default"
 
 
-class GeminiCliWorker(GeminiCliWorkerNativeMixin, Worker):
+class AntigravityCliWorker(AntigravityCliWorkerNativeMixin, Worker):
     """Execute a bounded multi-turn CLI runtime inside a persistent sandbox."""
 
     def __init__(
@@ -81,7 +81,7 @@ class GeminiCliWorker(GeminiCliWorkerNativeMixin, Worker):
         runtime_settings: CliRuntimeSettings | None = None,
         tool_registry: ToolRegistry | None = None,
         default_runtime_mode: WorkerRuntimeMode = WorkerRuntimeMode.TOOL_LOOP,
-        native_sandbox_enabled: bool = DEFAULT_GEMINI_NATIVE_SANDBOX_ENABLED,
+        native_sandbox_enabled: bool = DEFAULT_ANTIGRAVITY_NATIVE_SANDBOX_ENABLED,
         native_event_capture_enabled: bool = False,
         ephemeral_store: EphemeralSecretStore | None = None,
         secret_registry: SecretRegistry | None = None,
@@ -133,8 +133,8 @@ class GeminiCliWorker(GeminiCliWorkerNativeMixin, Worker):
         """Provision a workspace, run the CLI loop, and return a typed result."""
 
         with start_optional_span(
-            tracer_name="workers.gemini_cli_worker",
-            span_name="GeminiCliWorker.run",
+            tracer_name="workers.antigravity_cli_worker",
+            span_name="AntigravityCliWorker.run",
             attributes=with_span_kind(SPAN_KIND_AGENT),
             task_id=request.task_id,
             session_id=request.session_id,
@@ -165,7 +165,7 @@ class GeminiCliWorker(GeminiCliWorkerNativeMixin, Worker):
             )
         except WorkspaceManagerError:
             logger.exception(
-                "Gemini CLI worker failed to clean up workspace",
+                "Antigravity CLI worker failed to clean up workspace",
                 extra={
                     "session_id": request.session_id,
                     "workspace_id": workspace.workspace_id,
@@ -183,7 +183,7 @@ class GeminiCliWorker(GeminiCliWorkerNativeMixin, Worker):
             self.container_manager.stop(container)
         except DockerSandboxContainerError:
             logger.exception(
-                "Gemini CLI worker failed to stop the persistent container",
+                "Antigravity CLI worker failed to stop the persistent container",
                 extra={
                     "workspace_id": container.workspace.workspace_id,
                     "task_id": container.workspace.task_id,
@@ -198,7 +198,7 @@ class GeminiCliWorker(GeminiCliWorkerNativeMixin, Worker):
         try:
             session.close()
         except OSError:
-            logger.exception("Gemini CLI worker failed to close the persistent shell session")
+            logger.exception("Antigravity CLI worker failed to close the persistent shell session")
 
     def _validate_request(self, request: WorkerRequest) -> WorkerResult | None:
         """Return an early error when required request inputs are missing."""
@@ -206,7 +206,7 @@ class GeminiCliWorker(GeminiCliWorkerNativeMixin, Worker):
             return WorkerResult(
                 status="error",
                 summary=(
-                    "GeminiCliWorker requires a non-empty repo_url "
+                    "AntigravityCliWorker requires a non-empty repo_url "
                     "to provision a sandbox workspace."
                 ),
                 failure_kind="unknown",
@@ -246,7 +246,7 @@ class GeminiCliWorker(GeminiCliWorkerNativeMixin, Worker):
     def _runtime_mode_not_supported_result(self, runtime_mode: WorkerRuntimeMode) -> WorkerResult:
         """Return a structured failure for unsupported execution runtime modes."""
         return runtime_mode_not_supported_result(
-            "GeminiCliWorker", runtime_mode, ["native_agent", "tool_loop"]
+            "AntigravityCliWorker", runtime_mode, ["native_agent", "tool_loop"]
         )
 
     def _execute_runtime_mode_switch(
@@ -257,7 +257,7 @@ class GeminiCliWorker(GeminiCliWorkerNativeMixin, Worker):
         cancel_token: Callable[[], bool] | None,
     ) -> tuple[WorkerResult, DockerSandboxContainer | None, ShellSessionProtocol | None]:
         if not request.scratch_namespace:
-            _prepare_workspace_gemini_home(workspace_path=workspace.workspace_path)
+            _prepare_workspace_antigravity_home(workspace_path=workspace.workspace_path)
         runtime_mode = self._resolve_runtime_mode(request)
         container: DockerSandboxContainer | None = None
         session: ShellSessionProtocol | None = None
@@ -310,7 +310,7 @@ class GeminiCliWorker(GeminiCliWorkerNativeMixin, Worker):
 
         if result is None:
             raise RuntimeError(
-                "Gemini CLI worker runtime mode execution completed without a result."
+                "Antigravity CLI worker runtime mode execution completed without a result."
             )
 
         return result, container, session
@@ -368,12 +368,12 @@ class GeminiCliWorker(GeminiCliWorkerNativeMixin, Worker):
             )
         except (WorkspaceManagerError, OSError) as exc:
             logger.exception(
-                "Gemini CLI worker failed to provision workspace",
+                "Antigravity CLI worker failed to provision workspace",
                 extra={"session_id": request.session_id, "workspace_task_id": workspace_task_id},
             )
             return WorkerResult(
                 status="error",
-                summary=f"GeminiCliWorker failed to provision a workspace: {exc}",
+                summary=f"AntigravityCliWorker failed to provision a workspace: {exc}",
                 failure_kind="sandbox_infra",
                 next_action_hint="inspect_worker_configuration",
             )
@@ -394,11 +394,13 @@ class GeminiCliWorker(GeminiCliWorkerNativeMixin, Worker):
             )
         repo_url = request.repo_url
         if repo_url is None:
-            raise RuntimeError("GeminiCliWorker request validation expected repo_url to be set.")
+            raise RuntimeError(
+                "AntigravityCliWorker request validation expected repo_url to be set."
+            )
 
         workspace_task_id = _workspace_task_id(request)
         logger.info(
-            "Starting Gemini CLI worker run",
+            "Starting Antigravity CLI worker run",
             extra={
                 "session_id": request.session_id,
                 "repo_url": _mask_url_credentials(repo_url),
@@ -458,7 +460,7 @@ class GeminiCliWorker(GeminiCliWorkerNativeMixin, Worker):
                     workspace=workspace,
                     workspace_task_id=workspace_task_id,
                     exc=exc,
-                    summary_prefix="GeminiCliWorker runtime setup failed",
+                    summary_prefix="AntigravityCliWorker runtime setup failed",
                     next_action_hint="inspect_worker_configuration",
                 ),
                 model_exec,
@@ -475,6 +477,6 @@ class GeminiCliWorker(GeminiCliWorkerNativeMixin, Worker):
             )
 
         if result is None:
-            raise RuntimeError("Gemini CLI worker execution completed without a result.")
+            raise RuntimeError("Antigravity CLI worker execution completed without a result.")
 
         return _apply_cleanup_outcome(result, workspace_deleted=workspace_deleted)
