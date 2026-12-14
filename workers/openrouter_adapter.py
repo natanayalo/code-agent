@@ -43,7 +43,7 @@ from workers.llm_tracing import (
 from workers.prompt_tools import build_runtime_adapter_tool_guidance_lines
 
 DEFAULT_OPENROUTER_BASE_URL: Final[str] = "https://openrouter.ai/api/v1"
-DEFAULT_OPENROUTER_MODEL: Final[str] = "anthropic/claude-3.5-sonnet"
+DEFAULT_OPENROUTER_MODEL: Final[str] = "anthropic/claude-sonnet-4"
 DEFAULT_OPENROUTER_HTTP_REFERER: Final[str] = "https://github.com/natanayalo/code-agent"
 DEFAULT_OPENROUTER_X_TITLE: Final[str] = "code-agent"
 _DETAIL_PREVIEW_CHARACTERS: Final[int] = 1200
