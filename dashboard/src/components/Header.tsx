@@ -44,40 +44,42 @@ export function Header({ auth: authOverride }: HeaderProps = {}) {
 
   return (
     <header className="dashboard-header">
-      <div className="dashboard-header-brand">
-        <div className="icon-wrapper">
-          <Layout size={24} color="var(--color-text-primary)" />
+      <div className="dashboard-header-top">
+        <div className="dashboard-header-brand">
+          <div className="icon-wrapper">
+            <Layout size={24} color="var(--color-text-primary)" />
+          </div>
+          <div>
+            <h1 className="dashboard-title gradient-text">Code Agent</h1>
+            <p className="dashboard-subtitle">Operator Dashboard</p>
+          </div>
         </div>
-        <div>
-          <h1 className="dashboard-title gradient-text">Code Agent</h1>
-          <p className="dashboard-subtitle">Operator Dashboard</p>
-        </div>
-      </div>
-      <div className="dashboard-header-controls">
         {auth?.authenticated ? (
-          <button
-            type="button"
-            className="header-logout-button"
-            onClick={handleLogout}
-            disabled={isLoggingOut}
-          >
-            <LogOut size={16} />
-            <span>{isLoggingOut ? 'Logging out...' : 'Log out'}</span>
-          </button>
-        ) : null}
-        <nav className="mobile-route-nav" aria-label="Dashboard sections">
-          {mobileNavItems.map((item) => (
-            <NavLink
-              key={item.to}
-              to={item.to}
-              end={item.to === '/'}
-              className={({ isActive }) => `mobile-route-link ${isActive ? 'active' : ''}`}
+          <div className="dashboard-header-controls">
+            <button
+              type="button"
+              className="header-logout-button"
+              onClick={handleLogout}
+              disabled={isLoggingOut}
             >
-              {item.label}
-            </NavLink>
-          ))}
-        </nav>
+              <LogOut size={16} />
+              <span>{isLoggingOut ? 'Logging out...' : 'Log out'}</span>
+            </button>
+          </div>
+        ) : null}
       </div>
+      <nav className="mobile-route-nav" aria-label="Dashboard sections">
+        {mobileNavItems.map((item) => (
+          <NavLink
+            key={item.to}
+            to={item.to}
+            end={item.to === '/'}
+            className={({ isActive }) => `mobile-route-link ${isActive ? 'active' : ''}`}
+          >
+            {item.label}
+          </NavLink>
+        ))}
+      </nav>
     </header>
   );
 }

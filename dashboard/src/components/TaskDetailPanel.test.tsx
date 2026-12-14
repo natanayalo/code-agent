@@ -1603,7 +1603,7 @@ describe('TaskDetailPanel', () => {
       expect(screen.getByText(/Fourth sentence should be truncated/)).toBeInTheDocument();
     });
 
-    it('renders failed task last_error, review findings warning/error badges, and approval actions', () => {
+    it('renders failed task last_error and review findings while hiding stale approval actions', () => {
       const task = buildTask({
         status: TaskStatus.FAILED,
         last_error: 'Build failed on TypeScript check.',
@@ -1645,7 +1645,9 @@ describe('TaskDetailPanel', () => {
         }),
       });
 
-      render(<TaskDetailPanel task={task} loading={false} error={null} onClose={vi.fn()} />);
+      const { rerender } = render(
+        <TaskDetailPanel task={task} loading={false} error={null} onClose={vi.fn()} />
+      );
 
       const summaryRegion = screen.getByRole('region', { name: 'Decision Summary' });
       expect(within(summaryRegion).getAllByText('Failed')).toHaveLength(2);
@@ -1654,8 +1656,20 @@ describe('TaskDetailPanel', () => {
       expect(within(summaryRegion).getByText('tsc exited with code 2.')).toBeInTheDocument();
       expect(within(summaryRegion).getByText('1 Finding')).toBeInTheDocument();
       expect(within(summaryRegion).getByText('Null dereference in handler.')).toBeInTheDocument();
-      expect(within(summaryRegion).getByText('Approve')).toBeInTheDocument();
-      expect(within(summaryRegion).getByText('Reject')).toBeInTheDocument();
+      expect(within(summaryRegion).queryByText('Approve')).toBeNull();
+      expect(within(summaryRegion).queryByText('Reject')).toBeNull();
+
+      rerender(
+        <TaskDetailPanel
+          task={{ ...task, status: TaskStatus.IN_PROGRESS }}
+          loading={false}
+          error={null}
+          onClose={vi.fn()}
+        />
+      );
+      const activeSummaryRegion = screen.getByRole('region', { name: 'Decision Summary' });
+      expect(within(activeSummaryRegion).getByText('Approve')).toBeInTheDocument();
+      expect(within(activeSummaryRegion).getByText('Reject')).toBeInTheDocument();
     });
 
     it('keeps Debug / Internals collapsed by default with item counts and hides raw internals until expanded', () => {
@@ -1790,6 +1804,67 @@ describe('TaskDetailPanel', () => {
         );
         expect(screen.getByText(expected)).toBeInTheDocument();
       }
+    });
+
+    it('renders concise stripped summary title with collapsed full-prompt toggle that resets across tasks', () => {
+      const multilinePrompt = [
+        '# Fix `auth` regression',
+        '- Verify `session.ts` middleware behavior across edge cases and refresh token rotation',
+        '```ts',
+        'const ok = validateSession(token);',
+        '```',
+      ].join('\n');
+
+      const taskOne = buildTask({
+        task_id: 'task-long-1',
+        task_text: multilinePrompt,
+      });
+      const taskTwo = buildTask({
+        task_id: 'task-long-2',
+        task_text: 'Line 1 second task\nLine 2 second task',
+      });
+
+      const { container, rerender } = render(
+        <TaskDetailPanel task={taskOne} loading={false} error={null} onClose={vi.fn()} />
+      );
+
+      const titleHeading = container.querySelector('.decision-summary-title');
+      expect(titleHeading).toHaveTextContent(
+        'Fix auth regression Verify session.ts middleware behavior across edge cases and refresh token rotation const ok =…'
+      );
+      expect(container.querySelector('.decision-full-prompt')).toBeNull();
+
+      const toggleBtn = screen.getByRole('button', { name: /Show full prompt/i });
+      expect(toggleBtn).toHaveAttribute('aria-expanded', 'false');
+      fireEvent.click(toggleBtn);
+
+      expect(toggleBtn).toHaveAttribute('aria-expanded', 'true');
+      expect(screen.getByRole('button', { name: /Hide full prompt/i })).toBeInTheDocument();
+      const fullPromptPre = container.querySelector('.decision-full-prompt');
+      expect(fullPromptPre).toBeInTheDocument();
+      expect(fullPromptPre?.textContent).toBe(multilinePrompt);
+
+      // Switching to another task resets showFullPrompt to collapsed
+      rerender(
+        <TaskDetailPanel task={taskTwo} loading={false} error={null} onClose={vi.fn()} />
+      );
+      expect(container.querySelector('.decision-full-prompt')).toBeNull();
+      expect(screen.getByRole('button', { name: /Show full prompt/i })).toHaveAttribute(
+        'aria-expanded',
+        'false'
+      );
+
+      // Short single-line prompts do not render the toggle
+      rerender(
+        <TaskDetailPanel
+          task={buildTask({ task_id: 'task-short', task_text: 'Fix `foo` bug' })}
+          loading={false}
+          error={null}
+          onClose={vi.fn()}
+        />
+      );
+      expect(container.querySelector('.decision-summary-title')).toHaveTextContent('Fix foo bug');
+      expect(screen.queryByRole('button', { name: /Show full prompt/i })).toBeNull();
     });
   });
 });

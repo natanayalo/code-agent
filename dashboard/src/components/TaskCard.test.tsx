@@ -194,6 +194,30 @@ describe('TaskCard', () => {
       expect(screen.queryByText('Approve')).toBeNull();
     });
 
+    it('hides approval section when task status is terminal even if approval_status is pending', () => {
+      for (const status of [TaskStatus.COMPLETED, TaskStatus.FAILED, TaskStatus.CANCELLED]) {
+        const { unmount } = render(<TaskCard task={{ ...approvalTask, status }} />);
+        expect(screen.queryByText('Approve')).toBeNull();
+        expect(screen.queryByText('Reject')).toBeNull();
+        expect(screen.queryByText('Permission Escalation')).toBeNull();
+        unmount();
+      }
+    });
+
+    it('still displays replay error on terminal tasks with stale pending approval_status', async () => {
+      vi.mocked(api.replayTask).mockRejectedValueOnce(new Error('Replay blocked'));
+      const terminalTask = {
+        ...approvalTask,
+        status: TaskStatus.FAILED,
+      };
+      const { container } = render(<TaskCard task={terminalTask} />);
+      fireEvent.click(container.querySelector('.btn-replay')!);
+
+      await vi.waitFor(() => {
+        expect(screen.getByText('Replay blocked')).toBeInTheDocument();
+      });
+    });
+
     it('handles approval click', async () => {
       const onRefresh = vi.fn();
       vi.mocked(api.decideTaskApproval).mockResolvedValueOnce({});

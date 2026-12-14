@@ -28,7 +28,7 @@ import {
 import { TaskApprovalSection } from './TaskApprovalSection';
 import { ContextEnvelopeSection } from './ContextEnvelopeSection';
 import { ReplayWithOverridesModal } from './ReplayWithOverridesModal';
-import { formatLabel, isValidHttpUrl } from '../utils/formatters';
+import { formatLabel, isValidHttpUrl, summarizeTaskPrompt } from '../utils/formatters';
 import { api } from '../services/api';
 
 interface TaskDetailPanelProps {
@@ -762,6 +762,7 @@ export function TaskDetailPanel({ task, loading, error, onClose, onRefresh }: Ta
   const [replayError, setReplayError] = React.useState<string | null>(null);
   const [isReplayOverridesOpen, setIsReplayOverridesOpen] = React.useState(false);
   const [isInternalsOpen, setIsInternalsOpen] = React.useState(false);
+  const [showFullPrompt, setShowFullPrompt] = React.useState(false);
 
   const handleReplay = async () => {
     if (!task?.task_id || isReplaying) return;
@@ -787,6 +788,7 @@ export function TaskDetailPanel({ task, loading, error, onClose, onRefresh }: Ta
     setReplayError(null);
     setIsReplayOverridesOpen(false);
     setIsInternalsOpen(false);
+    setShowFullPrompt(false);
   }, [task?.task_id]);
   const run = task?.latest_run ?? null;
   const runCommands = React.useMemo(() => run?.commands_run ?? [], [run]);
@@ -847,6 +849,10 @@ export function TaskDetailPanel({ task, loading, error, onClose, onRefresh }: Ta
   const reviewBadge = React.useMemo(
     () => extractIndependentReviewBadge(artifacts, verifierOutcome),
     [artifacts, verifierOutcome]
+  );
+  const promptSummary = React.useMemo(
+    () => summarizeTaskPrompt(task?.task_text || ''),
+    [task?.task_text]
   );
   const changedFilesCount =
     changedFiles.length > 0 ? changedFiles.length : run?.files_changed_count ?? 0;
@@ -984,7 +990,27 @@ export function TaskDetailPanel({ task, loading, error, onClose, onRefresh }: Ta
               </div>
             </div>
 
-            <h4 className="decision-summary-title">{task.task_text}</h4>
+            <div className="decision-prompt-block">
+              <h4 className="decision-summary-title" title={promptSummary.summary}>
+                {promptSummary.summary}
+              </h4>
+              {promptSummary.isTruncated && (
+                <>
+                  <button
+                    type="button"
+                    className="decision-prompt-toggle"
+                    aria-expanded={showFullPrompt}
+                    onClick={() => setShowFullPrompt((prev) => !prev)}
+                  >
+                    {showFullPrompt ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+                    <span>{showFullPrompt ? 'Hide full prompt' : 'Show full prompt'}</span>
+                  </button>
+                  {showFullPrompt && (
+                    <pre className="decision-full-prompt">{task.task_text}</pre>
+                  )}
+                </>
+              )}
+            </div>
 
             <p className="decision-outcome-summary">{outcomeSummary.text}</p>
 

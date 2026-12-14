@@ -1,5 +1,5 @@
 import React, { useState, useMemo } from 'react';
-import { TaskSummarySnapshot, TaskStatus } from '../types/task';
+import { TaskSummarySnapshot, TaskStatus, isTerminalTaskStatus } from '../types/task';
 import { TaskCard } from './TaskCard';
 import { ReplayWithOverridesModal } from './ReplayWithOverridesModal';
 import { RefreshCw, LayoutGrid, List } from 'lucide-react';
@@ -58,8 +58,8 @@ export function TaskBoard({
 
     tasks.forEach(task => {
       let columnId = STATUS_TO_COLUMN[task.status];
-      // Force tasks awaiting approval into the Active column for operator visibility (T-134)
-      if (task.approval_status === 'pending') {
+      // Force non-terminal tasks awaiting approval into the Active column for operator visibility (T-134)
+      if (task.approval_status === 'pending' && !isTerminalTaskStatus(task.status)) {
         columnId = 'active';
       }
       if (columnId) {

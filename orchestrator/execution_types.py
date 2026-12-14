@@ -473,7 +473,9 @@ class TaskSummarySnapshot(ExecutionModel):
     latest_run_requested_permission: str | None = None
     pending_interaction_count: int = 0
     last_error: str | None = None
-    approval_status: Literal["pending", "approved", "rejected", "not_required"] | None = None
+    approval_status: (
+        Literal["pending", "approved", "rejected", "cancelled", "not_required"] | None
+    ) = None
     approval_type: str | None = None
     approval_reason: str | None = None
     trace_id: str | None = None

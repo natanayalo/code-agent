@@ -358,7 +358,7 @@ class ApprovalCheckpoint(OrchestratorModel):
     """Approval state for an interruptible workflow step."""
 
     required: bool = False
-    status: Literal["not_required", "pending", "approved", "rejected"] = "not_required"
+    status: Literal["not_required", "pending", "approved", "rejected", "cancelled"] = "not_required"
     approval_type: str | None = None
     reason: str | None = None
     resume_token: str | None = None

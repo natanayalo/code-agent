@@ -323,12 +323,19 @@ describe('OperatorInbox', () => {
       />
     );
 
-    expect(screen.getByText(/1 pending interaction · 3 PR\/CI items/i)).toBeInTheDocument();
+    expect(screen.getByText(/1 pending interaction · 2 PR\/CI items/i)).toBeInTheDocument();
     expect(screen.getByText('CI passed — review draft PR on GitHub when ready')).toBeInTheDocument();
-    expect(screen.getByText('Pull request merged')).toBeInTheDocument();
+    expect(screen.queryByText('Pull request merged')).not.toBeInTheDocument();
     expect(screen.getByText('Review pull request or check status on GitHub')).toBeInTheDocument();
     expect(screen.getByText('CI: custom_state')).toHaveClass('ci-badge', 'ci-unknown');
     expect(screen.queryByText('Task without delivery')).not.toBeInTheDocument();
+
+    const archivedToggle = screen.getByRole('button', { name: /Recently Merged \(1\)/i });
+    expect(archivedToggle).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.click(archivedToggle);
+
+    expect(archivedToggle).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByText('Pull request merged')).toBeInTheDocument();
   });
 
   it('excludes pre-PR tasks that only have source issue metadata from actionable PR/CI list', () => {
@@ -393,5 +400,103 @@ describe('OperatorInbox', () => {
     expect(
       screen.getByText('Draft PR has not been created yet — task in progress or delivery pending')
     ).toBeInTheDocument();
+  });
+
+  it('archives merged PRs with passed CI and closed PRs with failed CI out of active inbox', () => {
+    const tasks: TaskSummarySnapshot[] = [
+      {
+        task_id: 'task-merged-passed',
+        session_id: 's-merged',
+        status: TaskStatus.COMPLETED,
+        task_text: 'Merged PR with passed CI',
+        priority: 1,
+        created_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+        delivery_metadata: {
+          pr_number: 501,
+          pr_state: 'merged',
+          ci_status: 'passed',
+        },
+      },
+      {
+        task_id: 'task-closed-failed',
+        session_id: 's-closed',
+        status: TaskStatus.FAILED,
+        task_text: 'Closed PR with failed CI',
+        priority: 2,
+        created_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+        delivery_metadata: {
+          pr_number: 502,
+          pr_state: 'closed',
+          ci_status: 'failed',
+        },
+      },
+    ];
+
+    const { container } = render(
+      <OperatorInbox
+        interactions={[]}
+        selectedTaskId={null}
+        onOpenTask={vi.fn()}
+        tasks={tasks}
+      />
+    );
+
+    expect(screen.getByText('No pending interactions.')).toBeInTheDocument();
+    expect(screen.queryByText(/PR\/CI item/i)).not.toBeInTheDocument();
+    expect(screen.queryByText('Merged PR with passed CI')).not.toBeInTheDocument();
+    expect(screen.queryByText('Closed PR with failed CI')).not.toBeInTheDocument();
+
+    const toggle = screen.getByRole('button', { name: /Recently Merged \(2\)/i });
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.click(toggle);
+
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByText('Pull request merged')).toBeInTheDocument();
+    expect(screen.getByText('Pull request closed')).toBeInTheDocument();
+    expect(container.querySelector('.pr-merged')).toBeInTheDocument();
+    expect(container.querySelector('.pr-closed')).toBeInTheDocument();
+    expect(screen.getByText('Merged PR with passed CI')).toHaveClass(
+      'operator-inbox-text',
+      'operator-inbox-delivery-title'
+    );
+    // Replay Task should NOT appear for merged PR even if it had failed, while closed failed task retains Replay Task
+    expect(screen.getAllByRole('button', { name: /Replay Task/i })).toHaveLength(1);
+  });
+
+  it('places delivery title on its own line above badges in delivery card header', () => {
+    const tasks: TaskSummarySnapshot[] = [
+      {
+        task_id: 'task-open-1',
+        session_id: 's-open',
+        status: TaskStatus.IN_PROGRESS,
+        task_text: 'Full width title above badges',
+        priority: 1,
+        created_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+        delivery_metadata: {
+          pr_number: 601,
+          pr_state: 'open',
+          ci_status: 'pending',
+        },
+      },
+    ];
+
+    const { container } = render(
+      <OperatorInbox
+        interactions={[]}
+        selectedTaskId={null}
+        onOpenTask={vi.fn()}
+        tasks={tasks}
+      />
+    );
+
+    const header = container.querySelector('.operator-inbox-delivery-header');
+    expect(header).toBeInTheDocument();
+    const title = header?.querySelector('.operator-inbox-delivery-title');
+    const badges = header?.querySelector('.operator-inbox-badges');
+    expect(title).toHaveTextContent('Full width title above badges');
+    expect(title?.nextElementSibling).toBe(badges);
   });
 });

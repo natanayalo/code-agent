@@ -73,6 +73,8 @@ describe('App', () => {
     const statsValues = container.querySelectorAll('.stats-value');
     expect(statsValues[0]).toHaveTextContent('1'); // Completed
     expect(statsValues[1]).toHaveTextContent('2'); // Failed + Cancelled
+    expect(container.querySelectorAll('main')).toHaveLength(1);
+    expect(container.querySelector('.dashboard-board-region')).toBeInTheDocument();
   });
 
   it('shows TaskSpec and pending interactions in task detail from operator inbox', async () => {

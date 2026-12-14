@@ -8,7 +8,7 @@ import {
   RotateCcw,
   SlidersHorizontal,
 } from 'lucide-react';
-import { TaskSummarySnapshot, TaskStatus } from '../types/task';
+import { TaskSummarySnapshot, TaskStatus, isTerminalTaskStatus } from '../types/task';
 import { api } from '../services/api';
 import { formatLabel } from '../utils/formatters';
 import { TaskApprovalSection } from './TaskApprovalSection';
@@ -39,10 +39,7 @@ const formatRelativeOrElapsed = (task: TaskSummarySnapshot): string | null => {
   const createdMs = new Date(task.created_at).getTime();
   if (Number.isNaN(createdMs)) return null;
 
-  const isTerminal =
-    task.status === TaskStatus.COMPLETED ||
-    task.status === TaskStatus.FAILED ||
-    task.status === TaskStatus.CANCELLED;
+  const isTerminal = isTerminalTaskStatus(task.status);
 
   if (isTerminal && task.updated_at) {
     const updatedMs = new Date(task.updated_at).getTime();
@@ -150,9 +147,7 @@ export function TaskCard({
     onReplayWithOverrides?.(task.task_id);
   };
 
-  const isTerminal = task.status === TaskStatus.COMPLETED ||
-                     task.status === TaskStatus.FAILED ||
-                     task.status === TaskStatus.CANCELLED;
+  const isTerminal = isTerminalTaskStatus(task.status);
   const timingHint = formatRelativeOrElapsed(task);
   const showRunStatus = !isRedundantRunStatus(task.status, task.latest_run_status);
 
@@ -178,7 +173,7 @@ export function TaskCard({
 
         <h3 className="task-title-text">{task.task_text}</h3>
 
-        {error && task.approval_status !== 'pending' && (
+        {error && (task.approval_status !== 'pending' || isTerminal) && (
           <div className="card-error-text">
             {error}
           </div>

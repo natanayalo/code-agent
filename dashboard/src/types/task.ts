@@ -9,7 +9,12 @@ export enum TaskStatus {
 export const WORKER_OPTIONS = ['codex', 'antigravity', 'openrouter'] as const;
 export type WorkerType = (typeof WORKER_OPTIONS)[number];
 
-export type ApprovalStatus = 'pending' | 'approved' | 'rejected' | 'not_required';
+export type ApprovalStatus = 'pending' | 'approved' | 'rejected' | 'cancelled' | 'not_required';
+
+export const isTerminalTaskStatus = (status: TaskStatus): boolean =>
+  status === TaskStatus.COMPLETED ||
+  status === TaskStatus.FAILED ||
+  status === TaskStatus.CANCELLED;
 
 export type TaskRiskLevel = 'low' | 'medium' | 'high' | 'critical';
 export type TaskSpecType =

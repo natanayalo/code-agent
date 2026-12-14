@@ -5,6 +5,7 @@ from __future__ import annotations
 import io
 import json
 from unittest.mock import MagicMock, patch
+from urllib.error import HTTPError
 
 from apps.api import ci_polling_github as github
 
@@ -98,3 +99,89 @@ def test_nonpositive_limit_returns_empty_without_request():
             == ""
         )
     request.assert_not_called()
+
+
+def test_fetch_pr_state_rest_by_pr_number_merged():
+    payload = {
+        "number": 42,
+        "state": "closed",
+        "merged": True,
+        "merged_at": "2026-12-01T10:00:00Z",
+        "draft": False,
+        "head": {"sha": "abc123"},
+    }
+    with patch.object(github, "urlopen", return_value=response(payload)) as call:
+        pr_info, not_found = github.fetch_pr_state_rest("org/repo", "token", pr_number=42)
+    assert not not_found
+    assert pr_info == {
+        "pr_state": "merged",
+        "pr_draft": False,
+        "pr_number": 42,
+        "head_sha": "abc123",
+    }
+    assert call.call_args.args[0].full_url.endswith("/repos/org/repo/pulls/42")
+
+
+def test_fetch_pr_state_rest_by_pr_number_closed_unmerged():
+    payload = {
+        "number": 17,
+        "state": "closed",
+        "merged": False,
+        "merged_at": None,
+        "draft": True,
+        "head": {"sha": "def456"},
+    }
+    with patch.object(github, "urlopen", return_value=response(payload)):
+        pr_info, not_found = github.fetch_pr_state_rest("org/repo", "token", pr_number=17)
+    assert not not_found
+    assert pr_info == {
+        "pr_state": "closed",
+        "pr_draft": True,
+        "pr_number": 17,
+        "head_sha": "def456",
+    }
+
+
+def test_fetch_pr_state_rest_by_branch_merged_and_empty():
+    merged_list = [
+        {
+            "number": 9,
+            "state": "closed",
+            "merged_at": "2026-12-02T00:00:00Z",
+            "draft": False,
+            "head": {"sha": "sha9"},
+        }
+    ]
+    with patch.object(github, "urlopen", return_value=response(merged_list)) as call:
+        pr_info, not_found = github.fetch_pr_state_rest(
+            "org/repo", "token", branch_name="feature/x"
+        )
+    assert not not_found
+    assert pr_info == {
+        "pr_state": "merged",
+        "pr_draft": False,
+        "pr_number": 9,
+        "head_sha": "sha9",
+    }
+    url = call.call_args.args[0].full_url
+    assert "state=all" in url
+    assert "head=org%3Afeature%2Fx" in url
+
+    with patch.object(github, "urlopen", return_value=response([])):
+        assert github.fetch_pr_state_rest("org/repo", "token", branch_name="missing") == (
+            None,
+            True,
+        )
+
+
+def test_fetch_pr_state_rest_404_and_invalid_repo():
+    err = HTTPError(
+        url="https://api.github.com/repos/org/repo/pulls/999",
+        code=404,
+        msg="Not Found",
+        hdrs=None,  # type: ignore[arg-type]
+        fp=None,
+    )
+    with patch.object(github, "urlopen", side_effect=err):
+        assert github.fetch_pr_state_rest("org/repo", "token", pr_number=999) == (None, True)
+    assert github.fetch_pr_state_rest("invalid-repo", "token", pr_number=1) == (None, False)
