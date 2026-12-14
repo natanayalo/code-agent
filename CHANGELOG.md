@@ -147,6 +147,8 @@ completed-task ledger; keep completed work here instead.
 
 ### Changed
 
+- Add broker-side GitHub App installation token minting ([#527](https://github.com/natanayalo/code-agent/pull/527))
+
 - Run post-run lint in the native Codex sandbox ([#525](https://github.com/natanayalo/code-agent/pull/525))
 
 - Replace CI polling gh calls with GitHub REST requests ([#524](https://github.com/natanayalo/code-agent/pull/524))
