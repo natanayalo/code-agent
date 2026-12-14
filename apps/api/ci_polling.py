@@ -325,6 +325,9 @@ class CIPollingScheduler:
             secret_refs=run_info.get("secret_refs"),
             secret_store=store,
             secret_registry=secret_registry,
+            repo_spec=github_repo_spec_from_url(run_info.get("repo_url"))
+            if run_info.get("repo_url")
+            else None,
         )
 
     def _update_run_ci_metadata(
