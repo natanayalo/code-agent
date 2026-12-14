@@ -3,6 +3,7 @@
 import asyncio
 import logging
 import os
+from concurrent.futures import TimeoutError as FuturesTimeoutError
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -24,8 +25,11 @@ from orchestrator.github_reviews import (
     process_review_comment_replies,
 )
 from repositories import session_scope
+from sandbox import ephemeral_store_postgres, secrets
+from workers.base import WorkerRequest
 
 logger = logging.getLogger(__name__)
+DEFAULT_MAX_CI_REPAIR_ATTEMPTS = 2
 
 
 class CIPollingScheduler:
@@ -240,7 +244,13 @@ class CIPollingScheduler:
             self._update_run_ci_metadata(run_info["run_id"], new_status, failed_checks)
 
             if failed_checks:
-                self._submit_repair_task(
+                max_attempts = getattr(
+                    self.config,
+                    "ci_polling_max_repair_attempts",
+                    DEFAULT_MAX_CI_REPAIR_ATTEMPTS,
+                )
+                submit_repair_task = self._submit_repair_task
+                repair_args = (
                     run_info["task_id"],
                     repo_url,
                     repo_spec,
@@ -249,6 +259,15 @@ class CIPollingScheduler:
                     failed_checks[0],
                     env,
                 )
+                if "_submit_repair_task" in self.__dict__:
+                    submit_repair_task(*repair_args)
+                else:
+                    submit_repair_task(
+                        *repair_args,
+                        run_id=run_info["run_id"],
+                        repair_attempts=int(metadata.get("ci_repair_attempts") or 0),
+                        max_attempts=max_attempts,
+                    )
 
     def _poll_run(self, run_info: dict[str, Any]) -> None:
         """Backwards compatibility wrapper for polling single run."""
@@ -293,16 +312,13 @@ class CIPollingScheduler:
         )
 
     def _github_token(self, run_info: dict[str, Any]) -> str | None:
-        from sandbox.ephemeral_store_postgres import SessionFactoryEphemeralSecretStore
-        from sandbox.secrets import SecretRegistry
-
         store = (
-            SessionFactoryEphemeralSecretStore(self.session_factory)
+            ephemeral_store_postgres.SessionFactoryEphemeralSecretStore(self.session_factory)
             if self.session_factory is not None
             else None
         )
         raw_registry = getattr(self.task_service, "secret_registry", None)
-        secret_registry = raw_registry if isinstance(raw_registry, SecretRegistry) else None
+        secret_registry = raw_registry if isinstance(raw_registry, secrets.SecretRegistry) else None
         return resolve_repository_github_token(
             task_id=str(run_info.get("task_id") or ""),
             task_secrets=run_info.get("secrets"),
@@ -341,7 +357,18 @@ class CIPollingScheduler:
         head_sha: str,
         check: dict[str, Any],
         env: dict[str, str],
+        run_id: str | None = None,
+        repair_attempts: int = 0,
+        max_attempts: int = DEFAULT_MAX_CI_REPAIR_ATTEMPTS,
     ) -> None:
+        if repair_attempts >= max_attempts:
+            logger.warning(
+                "Skipping CI repair task for %s after %s attempts (maximum %s)",
+                task_id,
+                repair_attempts,
+                max_attempts,
+            )
+            return
         check_name = str(check.get("name") or "unknown-check")[:100]
         delivery_key = DeliveryKey(
             channel="ci_polling",
@@ -356,8 +383,6 @@ class CIPollingScheduler:
                         self._parse_logs_with_llm_async(logs, check_name), self._loop_ref
                     )
                     try:
-                        from concurrent.futures import TimeoutError as FuturesTimeoutError
-
                         parsed_logs = future.result(timeout=60)
                     except FuturesTimeoutError:
                         logger.warning(f"LLM parsing timed out after 60s for check {check_name}")
@@ -372,21 +397,13 @@ class CIPollingScheduler:
         else:
             parsed_logs = None
 
-        task_text = f"The CI check '{check_name}' failed for branch '{branch_name}'.\n"
-        task_text += f"Link: {check.get('link')}\n\n"
-        if parsed_logs:
-            task_text += f"Error Summary / Logs:\n```\n{parsed_logs}\n```\n"
-        else:
-            task_text += "Logs could not be fetched. Please review the link.\n"
-
-        task_text += "\nPlease investigate and fix the issue. Commit and push the fix."
-
         submission = TaskSubmission(
-            task_text=task_text,
+            task_text=self._build_repair_task_text(check_name, branch_name, check, parsed_logs),
             repo_url=repo_url,
             branch=branch_name,
             priority=10,
             repair_for_task_id=task_id,
+            constraints={"delivery_mode": "draft_pr", "delivery_branch": branch_name},
             session=SubmissionSession(
                 channel="ci_polling",
                 external_user_id="system:ci-polling",
@@ -398,9 +415,36 @@ class CIPollingScheduler:
         try:
             outcome = self.task_service.create_task_outcome(submission, delivery_key=delivery_key)
             if not outcome.duplicate:
+                if run_id and self.session_factory is not None:
+                    self._increment_ci_repair_attempts(run_id)
                 logger.info(f"Spawned CI repair task {outcome.task_snapshot.task_id} for {task_id}")
         except Exception as e:
             logger.error(f"Failed to spawn repair task: {e}")
+
+    def _build_repair_task_text(
+        self, check_name: str, branch_name: str, check: dict[str, Any], logs: str | None
+    ) -> str:
+        task_text = f"The CI check '{check_name}' failed for branch '{branch_name}'.\n"
+        task_text += f"Link: {check.get('link')}\n\n"
+        task_text += (
+            f"Error Summary / Logs:\n```\n{logs}\n```\n"
+            if logs
+            else "Logs could not be fetched. Please review the link.\n"
+        )
+        return task_text + "\nPlease investigate and fix the issue. Commit and push the fix."
+
+    def _increment_ci_repair_attempts(self, run_id: str) -> None:
+        session_factory = self.session_factory
+        if session_factory is None:
+            return
+        with session_scope(session_factory) as session:
+            db_run = session.get(WorkerRun, run_id)
+            if not db_run:
+                return
+            metadata = dict(db_run.delivery_metadata or {})
+            metadata["ci_repair_attempts"] = int(metadata.get("ci_repair_attempts") or 0) + 1
+            db_run.delivery_metadata = metadata
+            flag_modified(db_run, "delivery_metadata")
 
     async def _parse_logs_with_llm_async(self, logs: str, check_name: str) -> str:
         if (
@@ -421,8 +465,6 @@ class CIPollingScheduler:
         )
         if not worker or not logs:
             return logs
-
-        from workers.base import WorkerRequest
 
         prompt = (
             f"You are a CI log analyzer. The check '{check_name}' failed. "
