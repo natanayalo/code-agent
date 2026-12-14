@@ -7,6 +7,8 @@ completed-task ledger; keep completed work here instead.
 
 ### Added
 
+- Feat(dashboard): add mobile status tabs to TaskBoard ([#531](https://github.com/natanayalo/code-agent/pull/531))
+
 - Feat(orchestrator): add per-stage Codex routing, budget wait exclusion, and scout prompt tuning ([#516](https://github.com/natanayalo/code-agent/pull/516))
 
 - Feat(bridge): expose draft PR link, changed files, and verdicts in completion summaries ([#515](https://github.com/natanayalo/code-agent/pull/515))
