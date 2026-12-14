@@ -2,18 +2,30 @@
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import pytest
 
-from sandbox import DockerShellCommandResult
+from db.enums import WorkerRuntimeMode
+from sandbox import (
+    DockerSandboxContainerError,
+    DockerShellCommandResult,
+    WorkspaceCleanupPolicy,
+    WorkspaceHandle,
+)
 from sandbox.workspace import SandboxArtifact
+from workers import CodexCliWorker, WorkerRequest
+from workers.cli_runtime import CliRuntimeSettings
+from workers.native_agent_models import NativeAgentRunRequest, NativeAgentRunResult
 from workers.post_run_lint import (
     apply_post_run_lint_format,
     collect_changed_files_and_apply_post_run_lint_format,
     detect_post_run_lint_commands,
     merge_post_run_lint_results,
+    run_native_post_run_lint,
     run_post_run_lint,
 )
 
@@ -29,6 +41,110 @@ class _FakeSession:
 
     def close(self) -> None:
         return None
+
+
+class _FakeSandboxAdapter:
+    def __init__(self, *, error: Exception | None = None) -> None:
+        self.error = error
+        self.calls: list[dict[str, object]] = []
+        self.starts = 0
+
+    @contextmanager
+    def session_context(self, **kwargs):  # type: ignore[no-untyped-def]
+        self.calls.append(kwargs)
+        self.starts += 1
+        if self.error:
+            raise self.error
+        yield SimpleNamespace(working_dir="/workspace"), _FakeSession({})
+
+
+class _NativeLintAdapter(_FakeSandboxAdapter):
+    @contextmanager
+    def session_context(self, **kwargs):  # type: ignore[no-untyped-def]
+        self.calls.append(kwargs)
+        self.starts += 1
+        session = _NativeSession()
+        yield SimpleNamespace(working_dir="/workspace"), session
+
+
+class _NativeSession:
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, int]] = []
+
+    def execute(self, command: str, *, timeout_seconds: int = 300) -> DockerShellCommandResult:
+        self.calls.append((command, timeout_seconds))
+        return DockerShellCommandResult(
+            command=command, output="", exit_code=0, duration_seconds=0.1, artifacts=[]
+        )
+
+    def close(self) -> None:
+        return None
+
+
+def _native_worker(tmp_path: Path) -> tuple[CodexCliWorker, WorkspaceHandle]:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    workspace = WorkspaceHandle(
+        workspace_id="test-workspace",
+        task_id="test-task",
+        workspace_path=repo,
+        repo_path=repo,
+        repo_url="https://example.com/repo.git",
+        branch="main",
+        cleanup_policy=WorkspaceCleanupPolicy(delete_on_success=False, retain_on_failure=True),
+    )
+    worker = CodexCliWorker(runtime_adapter=SimpleNamespace())
+    worker.sandbox_adapter = _NativeLintAdapter()
+    return worker, workspace
+
+
+def _run_native_worker(
+    worker: CodexCliWorker,
+    workspace: WorkspaceHandle,
+    *,
+    read_only: bool = False,
+    constraints: dict[str, object] | None = None,
+) -> object:
+    run_request = NativeAgentRunRequest(
+        command=["codex"],
+        prompt="test",
+        repo_path=workspace.repo_path,
+        workspace_path=workspace.workspace_path,
+        read_only_workspace=read_only,
+    )
+    worker._prepare_native_agent_run_request = lambda *args: (
+        run_request,
+        {  # type: ignore[method-assign]
+            "memory_delivery": {"complete": True},
+            "model": None,
+            "reasoning_effort": None,
+            "model_execution": None,
+        },
+    )
+    native_result = NativeAgentRunResult(
+        status="success",
+        summary="done",
+        command="codex",
+        exit_code=0,
+        duration_seconds=1,
+        timed_out=False,
+        files_changed=["src.py"],
+    )
+    request = WorkerRequest(
+        task_text="change code",
+        repo_url="https://example.com/repo.git",
+        constraints=constraints or {},
+        read_only=read_only,
+    )
+    with patch("workers.codex_cli_worker_native.run_native_agent", return_value=native_result):
+        return worker._execute_native_runtime(
+            request,
+            workspace=workspace,
+            runtime_settings=CliRuntimeSettings(),
+            runtime_mode=WorkerRuntimeMode.NATIVE_AGENT,
+            system_prompt_override=None,
+            cancel_token=None,
+        )
 
 
 def test_detect_post_run_lint_commands_prefers_ruff_with_python_changes(tmp_path: Path) -> None:
@@ -182,6 +298,78 @@ def test_run_post_run_lint_skips_when_no_command_detected(tmp_path: Path) -> Non
         "artifacts": [],
     }
     assert session.calls == []
+
+
+def test_run_native_post_run_lint_skips_without_starting_container(tmp_path: Path) -> None:
+    adapter = _FakeSandboxAdapter()
+    workspace = SimpleNamespace(repo_path=tmp_path)
+
+    files, result, artifacts, diff = run_native_post_run_lint(
+        sandbox_adapter=adapter,
+        workspace=workspace,
+        files_changed=["README.md"],
+        timeout_seconds=10,
+    )
+
+    assert files == ["README.md"]
+    assert result["status"] == "skipped"
+    assert result["reason"] == "no_detected_lint_or_format_command"
+    assert artifacts == []
+    assert diff is None
+    assert adapter.starts == 0
+
+
+def test_run_native_post_run_lint_reports_unavailable_sandbox(tmp_path: Path) -> None:
+    (tmp_path / "pyproject.toml").write_text("[tool.ruff]\n", encoding="utf-8")
+    adapter = _FakeSandboxAdapter(error=DockerSandboxContainerError("docker unavailable"))
+
+    files, result, artifacts, diff = run_native_post_run_lint(
+        sandbox_adapter=adapter,
+        workspace=SimpleNamespace(repo_path=tmp_path),
+        files_changed=["src.py"],
+        timeout_seconds=10,
+    )
+
+    assert files == ["src.py"]
+    assert result == {
+        "ran": False,
+        "status": "warning",
+        "reason": "sandbox_unavailable",
+        "commands": [],
+        "errors": ["docker unavailable"],
+        "artifacts": [],
+    }
+    assert artifacts == []
+    assert diff is None
+    assert adapter.starts == 1
+
+
+def test_native_coding_run_records_post_run_lint(tmp_path: Path) -> None:
+    worker, workspace = _native_worker(tmp_path)
+    (workspace.repo_path / "pyproject.toml").write_text("[tool.ruff]\n", encoding="utf-8")
+    result = _run_native_worker(worker, workspace)
+
+    assert worker.sandbox_adapter.starts == 1
+    assert worker.sandbox_adapter.calls[0]["network_enabled"] is False
+    assert worker.sandbox_adapter.calls[0]["read_only_workspace"] is False
+    assert result.budget_usage["post_run_lint_format"]["ran"] is True
+    assert [item.command for item in result.commands_run[1:]] == [
+        "ruff format -- src.py",
+        "ruff check --fix -- src.py",
+    ]
+
+
+@pytest.mark.parametrize(
+    "read_only,constraints", [(True, {}), (False, {"enable_post_run_lint_format": False})]
+)
+def test_native_read_only_or_disabled_lint_skips_container(
+    tmp_path: Path, read_only: bool, constraints: dict[str, object]
+) -> None:
+    worker, workspace = _native_worker(tmp_path)
+    (workspace.repo_path / "pyproject.toml").write_text("[tool.ruff]\n", encoding="utf-8")
+    _run_native_worker(worker, workspace, read_only=read_only, constraints=constraints)
+
+    assert worker.sandbox_adapter.starts == 0
 
 
 def test_merge_post_run_lint_results_combines_metadata_across_passes() -> None:

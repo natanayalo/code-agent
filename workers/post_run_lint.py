@@ -10,7 +10,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
-from sandbox import DockerShellSessionError
+from sandbox import DockerSandboxContainerError, DockerShellSessionError
 from sandbox.session import DockerShellCommandResult
 from workers.base import ArtifactReference, WorkerCommand
 from workers.cli_runtime import (
@@ -19,6 +19,7 @@ from workers.cli_runtime import (
     collect_changed_files,
     collect_changed_files_from_repo_path,
 )
+from workers.native_agent_artifacts import _collect_diff_text_since_ref
 
 _DEFAULT_FALLBACK_TEMPLATE_KEY = "{files}"
 _MAKEFILE_CANDIDATES = ("GNUmakefile", "makefile", "Makefile")
@@ -455,3 +456,93 @@ def collect_changed_files_and_apply_post_run_lint_format(
         timeout_seconds=timeout_seconds,
         fallback_command_template=fallback_command_template,
     )
+
+
+def run_native_post_run_lint(
+    *,
+    sandbox_adapter: Any,
+    workspace: Any,
+    files_changed: Sequence[str],
+    timeout_seconds: int,
+    fallback_command_template: str | None = None,
+    scratch_namespace: str | None = None,
+) -> tuple[list[str], dict[str, Any], list[ArtifactReference], str | None]:
+    """Run native post-run lint in the worker-owned offline sandbox lifecycle."""
+    commands = detect_post_run_lint_commands(
+        repo_path=workspace.repo_path,
+        files_changed=files_changed,
+        fallback_command_template=fallback_command_template,
+    )
+    if not commands:
+        return (
+            list(files_changed),
+            {
+                "ran": False,
+                "status": "skipped",
+                "reason": "no_detected_lint_or_format_command",
+                "commands": [],
+                "errors": [],
+                "artifacts": [],
+            },
+            [],
+            None,
+        )
+
+    try:
+        with sandbox_adapter.session_context(
+            workspace=workspace,
+            network_enabled=False,
+            read_only_workspace=False,
+            scratch_namespace=scratch_namespace,
+        ) as (container, session):
+            lint_result = run_post_run_lint(
+                session=session,
+                repo_path_for_detection=workspace.repo_path,
+                repo_working_directory=Path(container.working_dir),
+                files_changed=files_changed,
+                timeout_seconds=timeout_seconds,
+                fallback_command_template=fallback_command_template,
+            )
+    except (DockerSandboxContainerError, DockerShellSessionError) as exc:
+        return (
+            list(files_changed),
+            {
+                "ran": False,
+                "status": "warning",
+                "reason": "sandbox_unavailable",
+                "commands": [],
+                "errors": [str(exc)],
+                "artifacts": [],
+            },
+            [],
+            None,
+        )
+
+    artifacts = _native_lint_artifacts(lint_result)
+    updated_files = list(files_changed)
+    diff_text: str | None = None
+    if lint_result.get("ran"):
+        updated_files = _merge_changed_files(
+            updated_files,
+            collect_changed_files_from_repo_path(
+                workspace.repo_path,
+                timeout_seconds=timeout_seconds,
+            ),
+        )
+        diff_text = _collect_diff_text_since_ref(
+            repo_path=workspace.repo_path,
+            base_ref=None,
+            timeout_seconds=timeout_seconds,
+        )
+    return updated_files, lint_result, artifacts, diff_text
+
+
+def _native_lint_artifacts(lint_result: dict[str, Any]) -> list[ArtifactReference]:
+    artifact_data = lint_result.get("artifacts")
+    if not isinstance(artifact_data, list):
+        return []
+    return [
+        ArtifactReference.model_validate(artifact)
+        for artifact in artifact_data
+        if isinstance(artifact, dict)
+    ]
