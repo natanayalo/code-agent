@@ -286,6 +286,8 @@ completed-task ledger; keep completed work here instead.
 
 ### Fixed
 
+- Fix: reuse draft PR branches and cap CI repairs per run ([#526](https://github.com/natanayalo/code-agent/pull/526))
+
 - Fix: enable bounded review repair for actionable medium findings ([#523](https://github.com/natanayalo/code-agent/pull/523))
 
 - Fix: account for elapsed runtime in the M29 watchdog publication test ([#520](https://github.com/natanayalo/code-agent/pull/520))
