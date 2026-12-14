@@ -288,6 +288,8 @@ completed-task ledger; keep completed work here instead.
 
 ### Fixed
 
+- Fix(dashboard): mobile-first UX polish and stale approval/PR state handling ([#530](https://github.com/natanayalo/code-agent/pull/530))
+
 - Fix: update the default OpenRouter model to Claude Sonnet 4 ([#528](https://github.com/natanayalo/code-agent/pull/528))
 
 - Fix: reuse draft PR branches and cap CI repairs per run ([#526](https://github.com/natanayalo/code-agent/pull/526))
