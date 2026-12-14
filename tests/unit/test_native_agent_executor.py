@@ -480,3 +480,79 @@ async def test_native_agent_runner_full_mocked_execution(tmp_path: Path, monkeyp
     assert tracked_file in chowned_paths
     assert git_dir not in chowned_paths
     assert git_config not in chowned_paths
+
+
+def test_executor_triggers_idle_timeout_on_silent_hang(tmp_path: Path, monkeypatch) -> None:
+    workspace_root = tmp_path / "task"
+    repo = workspace_root / "repo"
+    artifacts = tmp_path / "artifacts"
+    repo.mkdir(parents=True)
+    artifacts.mkdir()
+    executor = DockerNativeAgentExecutor(
+        image="native-image",
+        poll_interval_seconds=0.01,
+        idle_timeout_seconds=1,
+    )
+    monkeypatch.setattr(
+        executor, "_docker", lambda cmd: subprocess.CompletedProcess(cmd, 0, "", "")
+    )
+    monkeypatch.setattr(executor, "_remove", lambda _name: None)
+    monkeypatch.setattr(executor, "_cleanup_network", lambda **_kwargs: "removed")
+    monkeypatch.setattr("sandbox.native_agent_executor.os.chown", lambda *_args: None)
+    monkeypatch.setattr("sandbox.native_agent_executor.os.chmod", lambda *_args: None)
+
+    class SilentProcess:
+        returncode = None
+        stdin = None
+        stdout = None
+        stderr = None
+
+        def poll(self):
+            return None
+
+        def terminate(self):
+            self.returncode = 143
+
+        def wait(self, **_kwargs):
+            return 143
+
+    monkeypatch.setattr(subprocess, "Popen", lambda *_args, **_kwargs: SilentProcess())
+
+    clock = iter([0.0, 0.2, 1.5, 1.6])
+    monkeypatch.setattr("sandbox.native_agent_executor.time.monotonic", lambda: next(clock, 1.6))
+    monkeypatch.setattr("sandbox.native_agent_executor.time.sleep", lambda _s: None)
+
+    context = TrustedSandboxExecutionContext(
+        task_id="task-idle",
+        grant=SandboxCapabilityGrant(
+            network=NetworkEgressPolicy.DISABLED,
+            filesystem=FileSystemAccessPolicy.READ_ONLY,
+            allowed_secret_refs=frozenset(),
+        ),
+        secret_resolver=type("Resolver", (), {"resolve_for_sandbox": lambda *args: None})(),
+        provider_bootstrap=ProviderBootstrap(
+            definitions=[], file_store={}, destination_by_ref={}, ref_names=tuple()
+        ),
+    )
+
+    result = executor.run(
+        command=["codex", "exec"],
+        prompt=None,
+        workspace=native_executor_workspace_handle(
+            workspace_path=workspace_root, repo_path=repo, task_id="task-idle"
+        ),
+        artifact_root=artifacts,
+        environment={},
+        timeout_seconds=600,
+        scratch_namespace="node-1",
+        cancel_requested=None,
+        redactor=None,
+        context=context,
+    )
+
+    assert result.termination_reason == "timeout"
+    assert "no output for 1s (idle timeout)" in result.completed.stderr
+    manifest = json.loads(result.manifest_path.read_text(encoding="utf-8"))
+    assert manifest["termination_reason"] == "timeout"
+    assert manifest["timeout_reason"] == "idle_timeout"
+    assert manifest["idle_timeout_seconds"] == 1

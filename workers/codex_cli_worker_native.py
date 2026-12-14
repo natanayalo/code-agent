@@ -59,7 +59,7 @@ from workers.native_agent_runner import (
     NativeAgentRunRequest,
     run_native_agent,
 )
-from workers.post_run_lint import run_native_post_run_lint
+from workers.post_run_lint import apply_native_post_run_lint, post_run_lint_worker_commands
 from workers.prompt import build_effective_system_prompt
 from workers.prompt_memory import native_memory_delivery_receipt
 from workers.review import ReviewResult
@@ -758,29 +758,15 @@ class CodexCliWorkerNativeMixin:
         timeout_seconds: int,
         cancel_token: Callable[[], bool] | None,
     ) -> dict[str, Any] | None:
-        sandbox_adapter = getattr(self, "sandbox_adapter", None)
-        if (
-            run_request.read_only_workspace
-            or native_result.status != "success"
-            or not native_result.files_changed
-            or (cancel_token and cancel_token())
-            or request.constraints.get("enable_post_run_lint_format", True) is False
-            or sandbox_adapter is None
-        ):
-            return None
-        files, lint_result, artifacts, refreshed_diff = run_native_post_run_lint(
-            sandbox_adapter=sandbox_adapter,
+        return apply_native_post_run_lint(
+            sandbox_adapter=getattr(self, "sandbox_adapter", None),
+            request=request,
             workspace=workspace,
-            files_changed=native_result.files_changed,
+            read_only_workspace=run_request.read_only_workspace,
+            native_result=native_result,
             timeout_seconds=timeout_seconds,
-            fallback_command_template=request.constraints.get("post_run_lint_format_command"),
-            scratch_namespace=request.scratch_namespace,
+            cancel_token=cancel_token,
         )
-        native_result.files_changed = files
-        native_result.artifacts.extend(artifacts)
-        if refreshed_diff is not None:
-            native_result.diff_text = refreshed_diff
-        return lint_result
 
     def _build_native_agent_worker_result(
         self,
@@ -829,11 +815,7 @@ class CodexCliWorkerNativeMixin:
                     duration_seconds=native_result.duration_seconds,
                 )
             ]
-            + [
-                WorkerCommand.model_validate(command)
-                for command in (post_run_lint_format or {}).get("commands", [])
-                if isinstance(command, dict)
-            ],
+            + post_run_lint_worker_commands(post_run_lint_format),
             files_changed=native_result.files_changed,
             artifacts=[*_workspace_artifacts(workspace), *native_result.artifacts],
             diff_text=native_result.diff_text,

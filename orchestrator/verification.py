@@ -6,6 +6,7 @@ import asyncio
 import json
 import logging
 import shlex
+import time
 from collections.abc import Mapping
 from typing import Any, Literal
 
@@ -59,10 +60,17 @@ Operational Philosophy:
   (tests, linting, exploration) must be non-destructive.
 
 Requirements:
-- **Baseline Evidence**: Use the supplied deterministic exit statuses as evidence for exactly
-  the listed commands. Independently check that those commands cover the requested behavior.
-  Treat the completed evidence as authoritative for those checks. Use additional commands for
-  concrete gaps, and report the results of any additional commands separately.
+- **Baseline Evidence**: Deterministic pre-checks are advisory baseline evidence, not final
+  pass/fail authority. Commands reported as `passed` do not need to be re-run unless they do
+  not cover the requested behavior. If any command failed, timed out, or exited `127`
+  (`verification_tool_missing`), independently investigate it (for example, if `.venv/bin/ruff`
+  is missing, run `ruff` from `PATH` if available). Report `status: "failed"` when a real
+  test/lint regression, incomplete delivery, or unverified blocking requirement is confirmed.
+  Note that `status: "warning"` also blocks task delivery as unresolved findings — reserve it
+  for actionable unverified gaps or partial regressions, and report `status: "passed"` when
+  targeted code/unit/lint/diff checks verify all task requirements even if unrelated
+  environment-only dependencies (such as a Docker daemon) are unavailable in the sandbox.
+  Use additional commands for concrete gaps, and report any additional command results clearly.
 - **Exploratory Probing**: Use tools like `git diff`, `read_file`, and `ls` to identify
   high-risk areas. If you suspect a hidden bug, prove its existence by running a targeted
   command.
@@ -337,6 +345,29 @@ def _build_verifier_task_text(
     return "\n".join(lines)
 
 
+def _sanitized_command_results(
+    raw_results: object, operator_commands: set[str]
+) -> list[dict[str, Any]]:
+    """Return model-safe per-command status entries without raw stdout/stderr."""
+    if not isinstance(raw_results, list):
+        return []
+    sanitized: list[dict[str, Any]] = []
+    for entry in raw_results:
+        if not isinstance(entry, Mapping):
+            continue
+        command = entry.get("command")
+        if not isinstance(command, str) or command in operator_commands:
+            continue
+        item: dict[str, Any] = {
+            key: entry[key]
+            for key in ("command", "status", "exit_code", "reason_code")
+            if entry.get(key) is not None
+        }
+        if item:
+            sanitized.append(item)
+    return sanitized
+
+
 def _inspection_check_evidence(
     state: OrchestratorState, deterministic: Mapping[str, Any] | None
 ) -> dict[str, Any] | None:
@@ -352,11 +383,24 @@ def _inspection_check_evidence(
     visible = [command for command in commands if command not in operator_commands]
     if commands != visible and (not visible or deterministic.get("status") != "passed"):
         return None
-    evidence = {
+    evidence: dict[str, Any] = {
         key: deterministic[key]
         for key in ("status", "exit_code", "reason_code", "skip_reason_code")
         if key in deterministic
     }
+    for list_key in ("passed_commands", "failed_commands", "warning_commands"):
+        if list_key in deterministic:
+            filtered = [
+                cmd
+                for cmd in _normalize_verification_commands(deterministic.get(list_key))
+                if cmd not in operator_commands
+            ]
+            if filtered:
+                evidence[list_key] = filtered
+    if command_results := _sanitized_command_results(
+        deterministic.get("command_results"), operator_commands
+    ):
+        evidence["command_results"] = command_results
     return {**evidence, "commands": visible}
 
 
@@ -980,6 +1024,126 @@ async def _execute_deterministic_verification_worker(
     )
 
 
+def _command_result_entry(
+    command: str,
+    status: Literal["passed", "failed", "warning"],
+    summary: str,
+    metadata: Mapping[str, Any] | None,
+) -> dict[str, Any]:
+    """Build a structured per-command result record from a single command run."""
+    entry: dict[str, Any] = {"command": command, "status": status, "summary": summary}
+    if not isinstance(metadata, Mapping):
+        return entry
+    for key in ("exit_code", "reason_code", "stdout_preview", "stderr_preview"):
+        if metadata.get(key) is not None:
+            entry[key] = metadata[key]
+    return entry
+
+
+def _aggregate_deterministic_results(
+    commands: list[str],
+    entries: list[dict[str, Any]],
+    metadata: dict[str, Any] | None,
+) -> tuple[Literal["passed", "failed", "warning"], str, dict[str, Any]]:
+    """Combine per-command deterministic outcomes into an aggregate report payload."""
+    passed_commands = [e["command"] for e in entries if e["status"] == "passed"]
+    failed_entries = [e for e in entries if e["status"] == "failed"]
+    warning_entries = [e for e in entries if e["status"] == "warning"]
+    failed_commands = [e["command"] for e in failed_entries]
+    warning_commands = [e["command"] for e in warning_entries]
+
+    output = dict(metadata or {})
+    output["commands"] = list(commands)
+    output["command_results"] = entries
+    if passed_commands:
+        output["passed_commands"] = passed_commands
+    if failed_commands:
+        output["failed_commands"] = failed_commands
+    if warning_commands:
+        output["warning_commands"] = warning_commands
+
+    if failed_entries:
+        overall_status: Literal["passed", "failed", "warning"] = "failed"
+        missing_count = sum(
+            1 for e in failed_entries if e.get("reason_code") == VERIFICATION_TOOL_MISSING_REASON
+        )
+        if missing_count == len(failed_entries):
+            output["reason_code"] = VERIFICATION_TOOL_MISSING_REASON
+            summary = (
+                f"Deterministic verification: {len(passed_commands)}/{len(commands)} command(s) "
+                f"passed; could not find {missing_count} required command(s) (exit 127)."
+            )
+        else:
+            first_reason = next(
+                (e["reason_code"] for e in failed_entries if e.get("reason_code")), None
+            )
+            if first_reason is not None:
+                output["reason_code"] = first_reason
+            summary = (
+                f"Deterministic verification: {len(passed_commands)}/{len(commands)} command(s) "
+                f"passed; {len(failed_entries)} failed."
+            )
+        for key in ("exit_code", "stdout_preview", "stderr_preview"):
+            first_val = next((e[key] for e in failed_entries if e.get(key) is not None), None)
+            if first_val is not None:
+                output[key] = first_val
+    elif warning_entries:
+        overall_status = "warning"
+        summary = (
+            f"Deterministic verification: {len(passed_commands)}/{len(commands)} command(s) "
+            f"passed; {len(warning_entries)} warned."
+        )
+    else:
+        overall_status = "passed"
+        summary = "Explicit verification commands passed."
+        last_exit = entries[-1].get("exit_code") if entries else None
+        if last_exit is not None:
+            output["exit_code"] = last_exit
+
+    output["status"] = overall_status
+    output["summary"] = summary
+    return overall_status, summary, output
+
+
+async def _run_deterministic_commands_individually(
+    worker: Worker,
+    state: OrchestratorState,
+    commands: list[str],
+    timeout_seconds: int,
+    metadata: dict[str, Any] | None,
+) -> tuple[Literal["passed", "failed", "warning"], str, dict[str, Any] | None]:
+    """Execute each deterministic verification command independently within the timeout budget."""
+    if len(commands) == 1:
+        request = _build_deterministic_verification_request(state, commands, timeout_seconds)
+        status, summary, result_meta = await _execute_deterministic_verification_worker(
+            worker, request, state, timeout_seconds, metadata, commands
+        )
+        if isinstance(result_meta, dict):
+            entry = _command_result_entry(commands[0], status, summary, result_meta)
+            result_meta = {**result_meta, "command_results": [entry]}
+        return status, summary, result_meta
+
+    deadline = time.monotonic() + timeout_seconds
+    entries: list[dict[str, Any]] = []
+    for command in commands:
+        remaining = int(deadline - time.monotonic())
+        if remaining <= 0:
+            cmd_status, cmd_summary, cmd_meta = _deterministic_timeout_result(
+                state,
+                timeout_seconds=timeout_seconds,
+                metadata=None,
+                commands=[command],
+            )
+        else:
+            request = _build_deterministic_verification_request(state, [command], remaining)
+            cmd_status, cmd_summary, cmd_meta = await _execute_deterministic_verification_worker(
+                worker, request, state, remaining, None, [command]
+            )
+        entries.append(_command_result_entry(command, cmd_status, cmd_summary, cmd_meta))
+
+    return _aggregate_deterministic_results(commands, entries, metadata)
+
+
 async def run_deterministic_verification(
     state: OrchestratorState,
     *,
@@ -1038,7 +1202,6 @@ async def run_deterministic_verification(
         },
     )
 
-    request = _build_deterministic_verification_request(state, commands, timeout_seconds)
-    return await _execute_deterministic_verification_worker(
-        worker, request, state, timeout_seconds, metadata, commands
+    return await _run_deterministic_commands_individually(
+        worker, state, commands, timeout_seconds, metadata
     )

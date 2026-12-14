@@ -55,23 +55,26 @@ def _make_state(
 def test_resolve_budget_spec_interactive_and_unattended():
     interactive_spec = resolve_budget_spec({}, channel="telegram")
     assert interactive_spec.execution_mode == "interactive"
-    assert interactive_spec.max_task_wall_time_seconds == 1200
+    assert interactive_spec.max_task_wall_time_seconds == 1500
     assert interactive_spec.max_worker_calls == 6
     assert interactive_spec.max_concurrent_nodes == 2
-    assert interactive_spec.primary.timeout_seconds == 600
+    assert interactive_spec.primary.timeout_seconds == 720
     assert interactive_spec.primary.max_iterations == 8
-    assert interactive_spec.node.timeout_seconds == 600
+    assert interactive_spec.node.timeout_seconds == 720
     assert interactive_spec.node.max_node_attempts == 2
-    assert interactive_spec.repair.max_repair_passes == 2
+    assert interactive_spec.repair.max_repair_passes == 3
+    assert interactive_spec.repair.max_verifier_passes == 2
 
     unattended_spec = resolve_budget_spec({}, channel="http")
     assert unattended_spec.execution_mode == "unattended"
-    assert unattended_spec.max_task_wall_time_seconds == 600
+    assert unattended_spec.max_task_wall_time_seconds == 1200
     assert unattended_spec.max_worker_calls == 4
-    assert unattended_spec.primary.timeout_seconds == 300
+    assert unattended_spec.primary.timeout_seconds == 600
     assert unattended_spec.primary.max_iterations == 5
-    assert unattended_spec.node.timeout_seconds == 300
+    assert unattended_spec.node.timeout_seconds == 600
     assert unattended_spec.node.max_node_attempts == 2
+    assert unattended_spec.repair.max_repair_passes == 3
+    assert unattended_spec.repair.max_verifier_passes == 2
 
 
 def test_resolve_budget_spec_scout_modes():
