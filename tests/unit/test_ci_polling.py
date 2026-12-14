@@ -78,7 +78,110 @@ def test_submit_repair_task_uses_idempotency_key_and_repair_link(monkeypatch) ->
     delivery_key = recorded["delivery_key"]
     assert submission.repair_for_task_id == "source-task"
     assert submission.repo_url == "https://github.com/natanayalo/code-agent"
+    assert submission.constraints == {
+        "delivery_mode": "draft_pr",
+        "delivery_branch": "task/source-task",
+    }
     assert delivery_key.delivery_id == "ci_repair:source-task:abc123:tests"
+
+
+def test_submit_repair_task_increments_attempts_only_for_new_submission(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Only newly accepted repair submissions increment the stored run counter."""
+    metadata = {"delivery_mode": "draft_pr", "other": "preserved"}
+    db_run = SimpleNamespace(delivery_metadata=metadata)
+    session = MagicMock()
+    session.get.return_value = db_run
+    scope = MagicMock()
+    scope.__enter__.return_value = session
+    monkeypatch.setattr("apps.api.ci_polling.session_scope", lambda _factory: scope)
+    flag = MagicMock()
+    monkeypatch.setattr("apps.api.ci_polling.flag_modified", flag)
+    scheduler = CIPollingScheduler(
+        task_service=SimpleNamespace(
+            session_factory=object(),
+            create_task_outcome=lambda *_args, **_kwargs: SimpleNamespace(
+                duplicate=False, task_snapshot=SimpleNamespace(task_id="repair-1")
+            ),
+        ),
+        config=_config(),
+    )
+    monkeypatch.setattr(scheduler, "_fetch_logs", lambda *_args, **_kwargs: None)
+
+    scheduler._submit_repair_task(  # noqa: SLF001
+        "source-task",
+        "https://github.com/org/repo",
+        "org/repo",
+        "feature",
+        "abc123",
+        {"name": "tests"},
+        {},
+        run_id="run-1",
+        repair_attempts=0,
+    )
+
+    assert db_run.delivery_metadata == {
+        "delivery_mode": "draft_pr",
+        "other": "preserved",
+        "ci_repair_attempts": 1,
+    }
+    session.get.assert_called_once()
+    flag.assert_called_once_with(db_run, "delivery_metadata")
+
+
+def test_submit_repair_task_skips_at_attempt_cap(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The per-run attempt cap prevents another repair task from spawning."""
+    create_task_outcome = MagicMock()
+    scheduler = CIPollingScheduler(
+        task_service=SimpleNamespace(session_factory=None, create_task_outcome=create_task_outcome),
+        config=_config(),
+    )
+
+    scheduler._submit_repair_task(  # noqa: SLF001
+        "source-task",
+        "https://github.com/org/repo",
+        "org/repo",
+        "feature",
+        "abc123",
+        {"name": "tests"},
+        {},
+        run_id="run-1",
+        repair_attempts=2,
+    )
+
+    create_task_outcome.assert_not_called()
+
+
+def test_duplicate_repair_submission_does_not_increment_attempts(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Duplicate deliveries leave the persisted repair count untouched."""
+    session = MagicMock()
+    scope = MagicMock()
+    scope.__enter__.return_value = session
+    monkeypatch.setattr("apps.api.ci_polling.session_scope", lambda _factory: scope)
+    scheduler = CIPollingScheduler(
+        task_service=SimpleNamespace(
+            session_factory=object(),
+            create_task_outcome=lambda *_args, **_kwargs: SimpleNamespace(duplicate=True),
+        ),
+        config=_config(),
+    )
+    monkeypatch.setattr(scheduler, "_fetch_logs", lambda *_args, **_kwargs: None)
+
+    scheduler._submit_repair_task(  # noqa: SLF001
+        "source-task",
+        "https://github.com/org/repo",
+        "org/repo",
+        "feature",
+        "abc123",
+        {"name": "tests"},
+        {},
+        run_id="run-1",
+    )
+
+    session.get.assert_not_called()
 
 
 @pytest.mark.anyio
