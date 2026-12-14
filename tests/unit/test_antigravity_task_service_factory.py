@@ -62,17 +62,17 @@ def test_build_task_service_from_env_builds_antigravity_worker_when_configured(
         _close_outbound_http_clients(outbound_http_clients)
 
 
-def test_build_task_service_from_env_treats_legacy_gemini_bin_agy_as_antigravity(
+def test_build_task_service_from_env_uses_antigravity_cli_bin(
     tmp_path: Path,
 ) -> None:
-    """Operators can migrate by repointing the legacy Gemini executable env to agy."""
+    """Antigravity executable configuration uses its dedicated environment variable."""
     database_path = tmp_path / "code-agent.db"
     outbound_http_clients = create_outbound_http_clients()
     service = build_task_service_from_env(
         {
             "CODE_AGENT_ENABLE_TASK_SERVICE": "true",
             "DATABASE_URL": f"sqlite+pysqlite:///{database_path}",
-            "CODE_AGENT_GEMINI_CLI_BIN": "/usr/local/bin/agy",
+            "CODE_AGENT_ANTIGRAVITY_CLI_BIN": "/usr/local/bin/agy",
             "CODE_AGENT_GEMINI_MODEL": "gemini-3-pro",
             "CODE_AGENT_GEMINI_TIMEOUT_SECONDS": "77",
             "CODE_AGENT_GEMINI_NATIVE_SANDBOX_ENABLED": "1",

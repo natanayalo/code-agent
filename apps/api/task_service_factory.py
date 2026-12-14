@@ -57,7 +57,6 @@ from workers.antigravity_cli_adapter import (
 )
 from workers.codex_exec_adapter import CODEX_SANDBOX_ENV_VAR
 from workers.gemini_cli_adapter import (
-    GEMINI_EXECUTABLE_ENV_VAR,
     GEMINI_MODEL_ENV_VAR,
     GEMINI_TIMEOUT_ENV_VAR,
 )
@@ -102,12 +101,8 @@ ANTIGRAVITY_CONFIG_ENV_VARS: Final[tuple[str, ...]] = (
     ANTIGRAVITY_ARTIFACT_REVIEW_POLICY_ENV_VAR,
 )
 GEMINI_CONFIG_ENV_VARS: Final[tuple[str, ...]] = (
-    GEMINI_EXECUTABLE_ENV_VAR,
     GEMINI_MODEL_ENV_VAR,
     GEMINI_TIMEOUT_ENV_VAR,
-)
-ANTIGRAVITY_LEGACY_GEMINI_EXECUTABLE_NAMES: Final[frozenset[str]] = frozenset(
-    {"agy", "antigravity"}
 )
 
 # Default profile names
@@ -374,16 +369,7 @@ def _build_gemini_worker(
     ephemeral_store: EphemeralSecretStore,
     secret_registry: SecretRegistry | None = None,
 ) -> GeminiCliWorker | None:
-    legacy_gemini_bin = resolved_env.get(GEMINI_EXECUTABLE_ENV_VAR)
-    legacy_bin_requests_antigravity = (
-        Path(legacy_gemini_bin).name in ANTIGRAVITY_LEGACY_GEMINI_EXECUTABLE_NAMES
-        if legacy_gemini_bin
-        else False
-    )
-    antigravity_configured = (
-        any(resolved_env.get(k) for k in ANTIGRAVITY_CONFIG_ENV_VARS)
-        or legacy_bin_requests_antigravity
-    )
+    antigravity_configured = any(resolved_env.get(k) for k in ANTIGRAVITY_CONFIG_ENV_VARS)
     gemini_configured = any(resolved_env.get(k) for k in GEMINI_CONFIG_ENV_VARS)
     if not (antigravity_configured or gemini_configured):
         return None

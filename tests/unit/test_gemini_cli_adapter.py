@@ -345,7 +345,6 @@ def test_gemini_adapter_from_env_maps_env_vars() -> None:
     """Environment variables should map into the adapter settings."""
     adapter = GeminiCliRuntimeAdapter.from_env(
         {
-            "CODE_AGENT_GEMINI_CLI_BIN": "/opt/bin/gemini",
             "CODE_AGENT_GEMINI_MODEL": "gemini-2.5-pro",
             "CODE_AGENT_GEMINI_TIMEOUT_SECONDS": "60",
             "PATH": "/usr/local/bin:/usr/bin",
@@ -354,7 +353,7 @@ def test_gemini_adapter_from_env_maps_env_vars() -> None:
         }
     )
 
-    assert adapter.executable == "/opt/bin/gemini"
+    assert adapter.executable == "gemini"
     assert adapter.model == "gemini-2.5-pro"
     assert adapter.request_timeout_seconds == 60
     assert adapter.env == {

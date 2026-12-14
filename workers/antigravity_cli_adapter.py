@@ -178,8 +178,7 @@ class AntigravityCliRuntimeAdapter(CliRuntimeAdapter):
         resolved_env = os.environ if environ is None else environ
         return cls(
             executable=resolved_env.get(
-                ANTIGRAVITY_EXECUTABLE_ENV_VAR,
-                resolved_env.get("CODE_AGENT_GEMINI_CLI_BIN", DEFAULT_ANTIGRAVITY_EXECUTABLE),
+                ANTIGRAVITY_EXECUTABLE_ENV_VAR, DEFAULT_ANTIGRAVITY_EXECUTABLE
             ),
             model=resolved_env.get(ANTIGRAVITY_MODEL_ENV_VAR)
             or resolved_env.get("CODE_AGENT_GEMINI_MODEL")

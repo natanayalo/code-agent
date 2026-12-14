@@ -41,7 +41,6 @@ from workers.subprocess_env import build_gemini_subprocess_env
 DEFAULT_GEMINI_EXECUTABLE: Final[str] = "gemini"
 _DETAIL_PREVIEW_CHARACTERS: Final[int] = 1200
 
-GEMINI_EXECUTABLE_ENV_VAR: Final[str] = "CODE_AGENT_GEMINI_CLI_BIN"
 GEMINI_MODEL_ENV_VAR: Final[str] = "CODE_AGENT_GEMINI_MODEL"
 GEMINI_TIMEOUT_ENV_VAR: Final[str] = "CODE_AGENT_GEMINI_TIMEOUT_SECONDS"
 TRACER_NAME: Final[str] = "workers.gemini"
@@ -160,7 +159,7 @@ class GeminiCliRuntimeAdapter(CliRuntimeAdapter):
         """Build an adapter from the app's environment variables."""
         resolved_env = os.environ if environ is None else environ
         return cls(
-            executable=resolved_env.get(GEMINI_EXECUTABLE_ENV_VAR, DEFAULT_GEMINI_EXECUTABLE),
+            executable=DEFAULT_GEMINI_EXECUTABLE,
             model=resolved_env.get(GEMINI_MODEL_ENV_VAR),
             request_timeout_seconds=coerce_positive_int(
                 resolved_env.get(GEMINI_TIMEOUT_ENV_VAR),
