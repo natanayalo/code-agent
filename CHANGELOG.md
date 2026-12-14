@@ -147,6 +147,8 @@ completed-task ledger; keep completed work here instead.
 
 ### Changed
 
+- Run post-run lint in the native Codex sandbox ([#525](https://github.com/natanayalo/code-agent/pull/525))
+
 - Replace CI polling gh calls with GitHub REST requests ([#524](https://github.com/natanayalo/code-agent/pull/524))
 
 - Refactor: unify broker-side GitHub credential resolution ([#519](https://github.com/natanayalo/code-agent/pull/519))
