@@ -16,6 +16,7 @@ from starlette.datastructures import Headers
 from starlette.requests import Request
 
 from apps.api.bridge_observation import BridgeTaskNotFoundError
+from apps.api.bridge_proposals import BridgeProposalNotFoundError
 from apps.api.client_token_auth import authenticate_bridge_client_request
 from apps.api.client_tokens import ClientPrincipal, mint_client_token, revoke_client_token
 from apps.api.config import SystemConfig
@@ -189,18 +190,25 @@ def test_validate_mcp_host_and_origin_blocks_dns_rebinding_and_port_smuggling() 
 
 def test_list_permitted_mcp_tools_filters_by_scope_and_marks_hints() -> None:
     """Only permitted tools are advertised and readOnlyHint matches Hermes expectations."""
-    assert len(MCP_TOOL_SPECS) == 4
+    assert len(MCP_TOOL_SPECS) == 8
     read_tools = list_permitted_mcp_tools(_principal("tasks:read"))
-    assert [tool.name for tool in read_tools] == ["list_tasks", "get_task"]
+    assert [tool.name for tool in read_tools] == ["list_tasks", "get_task", "list_proposals"]
     assert all(
         tool.annotations is not None and tool.annotations.read_only_hint is True
         for tool in read_tools
     )
 
     submit_tools = list_permitted_mcp_tools(_principal("tasks:submit"))
-    assert [tool.name for tool in submit_tools] == ["submit_task"]
-    assert submit_tools[0].annotations is not None
-    assert submit_tools[0].annotations.read_only_hint is False
+    assert [tool.name for tool in submit_tools] == [
+        "submit_task",
+        "replay_task",
+        "accept_proposal",
+        "reject_proposal",
+    ]
+    assert all(
+        tool.annotations is not None and tool.annotations.read_only_hint is False
+        for tool in submit_tools
+    )
     assert submit_tools[0].input_schema.get("additionalProperties") is False
 
     cancel_tools = list_permitted_mcp_tools(_principal("tasks:cancel"))
@@ -215,6 +223,10 @@ def test_list_permitted_mcp_tools_filters_by_scope_and_marks_hints() -> None:
         "get_task",
         "submit_task",
         "cancel_task",
+        "replay_task",
+        "list_proposals",
+        "accept_proposal",
+        "reject_proposal",
     ]
 
 
@@ -340,6 +352,24 @@ def test_execute_mcp_tool_call_maps_domain_and_unexpected_errors_safely() -> Non
     no_svc_cancel = execute_mcp_tool_call("cancel_task", {"task_id": "t-1"}, ctx=ctx_no_service)
     assert no_svc_cancel.is_error is True
     assert no_svc_cancel.structured_content["code"] == "service_unavailable"
+
+    no_svc_replay = execute_mcp_tool_call("replay_task", {"task_id": "t-1"}, ctx=ctx_no_service)
+    assert no_svc_replay.is_error is True
+    assert no_svc_replay.structured_content["code"] == "service_unavailable"
+
+    no_svc_props = execute_mcp_tool_call("list_proposals", {}, ctx=ctx_no_service)
+    assert no_svc_props.is_error is True
+    assert no_svc_props.structured_content["code"] == "service_unavailable"
+
+    with patch(
+        "apps.api.mcp_tools.accept_bridge_proposal",
+        side_effect=BridgeProposalNotFoundError("p-missing"),
+    ):
+        prop_missing = execute_mcp_tool_call(
+            "accept_proposal", {"proposal_id": "p-missing"}, ctx=ctx_full
+        )
+    assert prop_missing.is_error is True
+    assert prop_missing.structured_content["code"] == "proposal_not_found"
 
 
 def test_authenticate_bridge_client_request_checks_token_state_and_bridge_scopes() -> None:
