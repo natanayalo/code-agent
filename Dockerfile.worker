@@ -1,6 +1,6 @@
 FROM python:3.12-slim
 
-ARG ANTIGRAVITY_CLI_VERSION=1.1.13
+ARG ANTIGRAVITY_CLI_VERSION=1.5.30
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
@@ -34,8 +34,8 @@ RUN set -eu; \
     npm install -g @openai/codex && \
     npm cache clean --force && \
     case "$arch" in \
-      amd64) antigravity_url="https://storage.googleapis.com/antigravity-public/antigravity-cli/${ANTIGRAVITY_CLI_VERSION}-6057583128215552/linux-x64/cli_linux_x64.tar.gz"; antigravity_sha512="89c6881b6c1999cb8236e7181c2192ae8f372b0413396c0f7bcff83d27ac9c0cc1202795cc0d629ec1ecbf4937d1c294cf4f5e4f9f8e05b1e972e27198313442" ;; \
-      arm64) antigravity_url="https://storage.googleapis.com/antigravity-public/antigravity-cli/${ANTIGRAVITY_CLI_VERSION}-6057583128215552/linux-arm/cli_linux_arm64.tar.gz"; antigravity_sha512="d2f3642873e3283265ebf4d4e2cc8c3652dff5a0b193a33ebfe0dded68521dd02b4c28ed92ff54784f6a6267e95c807b4d8194e8a6d619d4348638ab5c810d44" ;; \
+      amd64) antigravity_url="https://storage.googleapis.com/antigravity-public/antigravity-cli/${ANTIGRAVITY_CLI_VERSION}-6546581994995712/linux-x64/cli_linux_x64.tar.gz"; antigravity_sha512="de52a594377781005cf96e28736e15f9e198abec6c473a366ada3c96072798d37a6327c8af4e6297e9bada5f3a1419c686588d85d09ac59a38335525d99dc868" ;; \
+      arm64) antigravity_url="https://storage.googleapis.com/antigravity-public/antigravity-cli/${ANTIGRAVITY_CLI_VERSION}-6546581994995712/linux-arm/cli_linux_arm64.tar.gz"; antigravity_sha512="9d8cd240217558b6bfd78d1128f61972266e2da8461f1c0a099e211042847863c50bc9873232f3927b123901585faa8513375b614cd4318817452b41562f0e83" ;; \
     esac; \
     curl -fsSL "$antigravity_url" -o /tmp/antigravity.tar.gz; \
     echo "$antigravity_sha512  /tmp/antigravity.tar.gz" | sha512sum -c -; \
