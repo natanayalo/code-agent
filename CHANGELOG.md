@@ -292,6 +292,8 @@ completed-task ledger; keep completed work here instead.
 
 ### Fixed
 
+- Fix(orchestrator): improve verification gate, repair budget, worker timeouts, and dashboard DNS ([#534](https://github.com/natanayalo/code-agent/pull/534))
+
 - Fix(dashboard): mobile-first UX polish and stale approval/PR state handling ([#530](https://github.com/natanayalo/code-agent/pull/530))
 
 - Fix: update the default OpenRouter model to Claude Sonnet 4 ([#528](https://github.com/natanayalo/code-agent/pull/528))
