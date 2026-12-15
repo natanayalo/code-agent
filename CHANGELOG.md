@@ -341,6 +341,8 @@ completed-task ledger; keep completed work here instead.
 
 ### Maintenance
 
+- Chore(worker): bump Antigravity CLI to 1.5.30 ([#533](https://github.com/natanayalo/code-agent/pull/533))
+
 - Chore: update default M29 neutral evaluator to local Ollama qwen2.5-coder ([#432](https://github.com/natanayalo/code-agent/pull/432))
 
 
