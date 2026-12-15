@@ -120,6 +120,7 @@ class TemporalCommandDispatcher:
     def _should_dead_letter(
         self, session: Any, command: TemporalCommand | None, error: Exception
     ) -> bool:
+        """Stop retrying non-retryable errors, exhausted budgets, or closed terminal workflows."""
         if self._is_non_retryable(error):
             return True
         if command is None:
@@ -133,12 +134,13 @@ class TemporalCommandDispatcher:
 
     @staticmethod
     def _retry_at_for_attempts(attempts: int) -> datetime:
-        # Bounded exponential backoff plus small jitter prevents hot-loop retries.
+        """Compute bounded exponential backoff with small jitter for the next retry."""
         seconds = min(300, 2 ** min(attempts, 8))
         return utc_now() + timedelta(seconds=seconds + random.random())
 
     @staticmethod
     def _is_missing_workflow_error(error: Exception) -> bool:
+        """Return True when Temporal reports the target workflow execution is missing."""
         return (
             isinstance(error, temporalio.service.RPCError)
             and error.status == temporalio.service.RPCStatusCode.NOT_FOUND
