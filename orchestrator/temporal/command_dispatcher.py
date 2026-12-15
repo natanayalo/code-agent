@@ -9,12 +9,17 @@ from datetime import datetime, timedelta
 from typing import Any
 
 import temporalio.exceptions
+import temporalio.service
 
 from db.base import utc_now
-from db.models import TemporalCommand
+from db.enums import TaskStatus
+from db.models import Task, TemporalCommand
 from repositories import TemporalCommandRepository, session_scope
 
 logger = logging.getLogger(__name__)
+
+DEFAULT_MAX_COMMAND_ATTEMPTS = 20
+_TERMINAL_TASK_STATUSES = frozenset({TaskStatus.COMPLETED, TaskStatus.FAILED, TaskStatus.CANCELLED})
 
 
 class TemporalCommandDispatcher:
@@ -27,11 +32,13 @@ class TemporalCommandDispatcher:
         session_factory: Any,
         batch_size: int = 20,
         claim_lease_seconds: int = 30,
+        max_attempts: int = DEFAULT_MAX_COMMAND_ATTEMPTS,
     ) -> None:
         self.client = client
         self.session_factory = session_factory
         self.batch_size = batch_size
         self.claim_lease_seconds = claim_lease_seconds
+        self.max_attempts = max(1, max_attempts)
 
     async def run_forever(self) -> None:
         while True:
@@ -82,8 +89,13 @@ class TemporalCommandDispatcher:
                 )
 
     def _record_failure(self, command_id: str, claim_token: str, error: Exception) -> None:
-        retry_at = None if self._is_non_retryable(error) else self._retry_at(command_id)
         with session_scope(self.session_factory) as session:
+            command = session.get(TemporalCommand, command_id)
+            if self._should_dead_letter(session, command, error):
+                retry_at = None
+            else:
+                attempts = command.attempts if command is not None else 0
+                retry_at = self._retry_at_for_attempts(attempts)
             repo = TemporalCommandRepository(session)
             persisted = repo.mark_failed(
                 command_id=command_id,
@@ -92,21 +104,47 @@ class TemporalCommandDispatcher:
                 retry_at=retry_at,
             )
         if persisted:
+            message = (
+                "Temporal command dead-lettered"
+                if retry_at is None
+                else "Temporal command delivery failed"
+            )
             logger.warning(
-                "Temporal command delivery failed",
+                message,
                 extra={
                     "command_id": command_id,
                     "retry_at": retry_at.isoformat() if retry_at else None,
                 },
             )
 
-    def _retry_at(self, command_id: str) -> datetime:
-        # Bounded exponential backoff plus small jitter prevents hot-loop retries.
-        with session_scope(self.session_factory) as session:
-            command = session.get(TemporalCommand, command_id)
-            attempts = command.attempts if command is not None else 0
+    def _should_dead_letter(
+        self, session: Any, command: TemporalCommand | None, error: Exception
+    ) -> bool:
+        """Stop retrying non-retryable errors, exhausted budgets, or closed terminal workflows."""
+        if self._is_non_retryable(error):
+            return True
+        if command is None:
+            return False
+        if command.attempts + 1 >= self.max_attempts:
+            return True
+        if command.command_type in {"signal", "cancel"} and self._is_missing_workflow_error(error):
+            task = session.get(Task, command.task_id)
+            return task is not None and task.status in _TERMINAL_TASK_STATUSES
+        return False
+
+    @staticmethod
+    def _retry_at_for_attempts(attempts: int) -> datetime:
+        """Compute bounded exponential backoff with small jitter for the next retry."""
         seconds = min(300, 2 ** min(attempts, 8))
         return utc_now() + timedelta(seconds=seconds + random.random())
+
+    @staticmethod
+    def _is_missing_workflow_error(error: Exception) -> bool:
+        """Return True when Temporal reports the target workflow execution is missing."""
+        return (
+            isinstance(error, temporalio.service.RPCError)
+            and error.status == temporalio.service.RPCStatusCode.NOT_FOUND
+        )
 
     @staticmethod
     def _is_non_retryable(error: Exception) -> bool:
