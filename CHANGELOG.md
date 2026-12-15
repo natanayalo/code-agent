@@ -292,6 +292,8 @@ completed-task ledger; keep completed work here instead.
 
 ### Fixed
 
+- Fix(temporal): dead-letter missing terminal workflow commands and cap retries ([#535](https://github.com/natanayalo/code-agent/pull/535))
+
 - Fix(orchestrator): improve verification gate, repair budget, worker timeouts, and dashboard DNS ([#534](https://github.com/natanayalo/code-agent/pull/534))
 
 - Fix(dashboard): mobile-first UX polish and stale approval/PR state handling ([#530](https://github.com/natanayalo/code-agent/pull/530))
