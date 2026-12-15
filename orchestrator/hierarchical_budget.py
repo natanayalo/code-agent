@@ -4,12 +4,11 @@ from __future__ import annotations
 
 import copy
 from collections.abc import Mapping
-from datetime import UTC
 from typing import Any, Literal
 
 from pydantic import Field
 
-from orchestrator.hierarchical_budget_wall_time import compute_human_wait_seconds
+from orchestrator.hierarchical_budget_wall_time import compute_wall_seconds_used
 from orchestrator.state import OrchestratorModel, OrchestratorState, WorkerResult
 from tools.numeric import coerce_non_negative_int_like, coerce_positive_int_like
 
@@ -297,32 +296,6 @@ def _compute_calls_used(state: OrchestratorState, repair_passes_used: int = 0) -
     return max(fin, prior_attempts + repair_passes_used)
 
 
-def _compute_wall_seconds_used(state: OrchestratorState) -> float:
-    created_ats = [
-        (e.created_at if e.created_at.tzinfo is not None else e.created_at.replace(tzinfo=UTC))
-        for e in state.timeline_events
-        if e.created_at is not None
-    ]
-    timeline_span = (
-        (max(created_ats) - min(created_ats)).total_seconds() if len(created_ats) >= 2 else 0.0
-    )
-    active_timeline_span = max(
-        timeline_span - compute_human_wait_seconds(state.timeline_events), 0.0
-    )
-
-    all_results = [
-        state.result,
-        *(o.result for o in state.node_outcomes),
-        *(p.result for p in state.scout_phase_results),
-    ]
-    summed_wall = sum(
-        float(r.budget_usage.get("wall_clock_seconds") or 0.0)
-        for r in all_results
-        if r and r.budget_usage
-    )
-    return max(active_timeline_span, summed_wall)
-
-
 def _repair_counts(
     c: Mapping[str, Any], u_key: str, fu_key: str, m_key: str = "", fm_key: str = ""
 ) -> tuple[int, int | None]:
@@ -352,11 +325,22 @@ def compute_hierarchical_budget_ledger(
         constraints, "independent_review_repair_passes_used", "repair_passes_used"
     )
     repair_passes_used = max(verifier_used + review_used, state.completion_loop.repair_pass or 0)
+    in_flight_repair = (
+        1
+        if (
+            active_slice == "repair"
+            and not count_current_call
+            and state.completion_loop.phase == "repair_requested"
+            and repair_passes_used > 0
+        )
+        else 0
+    )
+    completed_repairs = repair_passes_used - in_flight_repair
 
-    calls_used = _compute_calls_used(state, repair_passes_used=repair_passes_used) + (
+    calls_used = _compute_calls_used(state, repair_passes_used=completed_repairs) + (
         1 if count_current_call else 0
     )
-    wall_seconds_used = _compute_wall_seconds_used(state) + current_call_wall_seconds
+    wall_seconds_used = compute_wall_seconds_used(state) + current_call_wall_seconds
 
     remaining_calls = max(0, spec.max_worker_calls - calls_used)
     remaining_wall_time = max(0.0, float(spec.max_task_wall_time_seconds) - wall_seconds_used)
@@ -367,7 +351,7 @@ def compute_hierarchical_budget_ledger(
         exhausted_dimension = "max_worker_calls"
     elif remaining_wall_time <= 0.0:
         exhausted_dimension = "max_task_wall_time_seconds"
-    elif active_slice == "repair" and repair_passes_used >= spec.repair.max_repair_passes:
+    elif active_slice == "repair" and completed_repairs >= spec.repair.max_repair_passes:
         exhausted_dimension = "max_repair_passes"
 
     return HierarchicalBudgetLedger(
@@ -377,7 +361,7 @@ def compute_hierarchical_budget_ledger(
         max_task_wall_time_seconds=spec.max_task_wall_time_seconds,
         remaining_worker_calls=remaining_calls,
         remaining_wall_time_seconds=round(remaining_wall_time, 2),
-        repair_passes_used=repair_passes_used,
+        repair_passes_used=completed_repairs,
         max_repair_passes=spec.repair.max_repair_passes,
         verifier_repair_passes_used=verifier_used,
         review_repair_passes_used=review_used,

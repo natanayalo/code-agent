@@ -540,3 +540,43 @@ def test_non_blocking_approval_check_event_not_treated_as_human_wait():
 
     ledger = compute_hierarchical_budget_ledger(state, active_slice="primary")
     assert ledger.wall_clock_seconds_used == 120.0
+
+
+def test_pre_dispatch_budget_gate_allows_queued_final_repair_pass():
+    """Queued final repair pass (k == max_repair_passes) must pass pre-dispatch gate."""
+    state = _make_state(
+        budget={"max_repair_passes": 2, "max_worker_calls": 4},
+        constraints={"independent_verifier_repair_passes_used": 2},
+        repair_pass=2,
+        result=WorkerResult(status="failure", failure_kind="test"),
+        timeline_events=[
+            TaskTimelineEventState(event_type="worker_failed"),
+            TaskTimelineEventState(event_type="worker_failed"),
+        ],
+    )
+    state = state.model_copy(
+        update={
+            "completion_loop": state.completion_loop.model_copy(
+                update={"phase": "repair_requested", "repair_pass": 2}
+            )
+        }
+    )
+
+    eligible, reason, ledger = check_pre_dispatch_budget_gate(state, active_slice="repair")
+    assert eligible is True
+    assert reason is None
+    assert ledger.repair_passes_used == 1
+    assert ledger.worker_calls_used == 2
+
+    over_budget = state.model_copy(
+        update={
+            "task": state.task.model_copy(
+                update={"constraints": {"independent_verifier_repair_passes_used": 3}}
+            )
+        }
+    )
+    eligible_over, reason_over, _ = check_pre_dispatch_budget_gate(
+        over_budget, active_slice="repair"
+    )
+    assert eligible_over is False
+    assert reason_over == "max_repair_passes"
