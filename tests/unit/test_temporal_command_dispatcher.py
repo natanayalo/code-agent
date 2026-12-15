@@ -2,12 +2,27 @@
 
 from __future__ import annotations
 
+from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 import temporalio.exceptions
+import temporalio.service
+from sqlalchemy.pool import StaticPool
 
+from db.base import Base, utc_now
+from db.enums import TaskStatus
+from db.models import TemporalCommand
 from orchestrator.temporal.command_dispatcher import TemporalCommandDispatcher
+from repositories import (
+    SessionRepository,
+    TaskRepository,
+    TemporalCommandRepository,
+    UserRepository,
+    create_engine_from_url,
+    create_session_factory,
+    session_scope,
+)
 
 
 @pytest.mark.asyncio
@@ -83,3 +98,120 @@ def test_dispatcher_retry_and_non_retryable():
     dispatcher = TemporalCommandDispatcher(client=MagicMock(), session_factory=MagicMock())
     assert dispatcher._is_non_retryable(ValueError("invalid")) is True
     assert dispatcher._is_non_retryable(RuntimeError("transient")) is False
+
+
+def _seed_command(
+    session_factory: Any,
+    *,
+    task_status: TaskStatus,
+    command_type: str = "signal",
+    attempts: int = 0,
+) -> tuple[str, str]:
+    with session_scope(session_factory) as session:
+        user = UserRepository(session).create(external_user_id="dispatcher-unit")
+        conversation = SessionRepository(session).create(
+            user_id=user.id, channel="http", external_thread_id="thread-1"
+        )
+        task = TaskRepository(session).create(
+            session_id=conversation.id,
+            task_text="check dispatcher dead-lettering",
+        )
+        task.status = task_status
+        session.flush()
+        repo = TemporalCommandRepository(session)
+        repo.enqueue(
+            task_id=task.id,
+            command_type="start",
+            command_key=f"start:{task.id}",
+            payload={},
+        )
+        start = session.query(TemporalCommand).filter_by(command_key=f"start:{task.id}").one()
+        start.delivered_at = utc_now()
+        repo.enqueue(
+            task_id=task.id,
+            command_type=command_type,
+            command_key=f"{command_type}:{task.id}",
+            payload={"signal_name": "handle_approval", "signal_arg": False}
+            if command_type == "signal"
+            else {},
+        )
+        cmd = (
+            session.query(TemporalCommand).filter_by(command_key=f"{command_type}:{task.id}").one()
+        )
+        cmd.attempts = attempts
+        session.flush()
+        claimed = repo.claim_pending(limit=1, lease_seconds=30)[0]
+        assert claimed.claim_token is not None
+        return claimed.id, claimed.claim_token
+
+
+def _in_memory_session_factory():
+    engine = create_engine_from_url(
+        "sqlite+pysqlite:///:memory:",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    Base.metadata.create_all(engine)
+    return create_session_factory(engine)
+
+
+@pytest.mark.parametrize(
+    "terminal_status",
+    [TaskStatus.CANCELLED, TaskStatus.FAILED, TaskStatus.COMPLETED],
+)
+def test_dispatcher_dead_letters_missing_workflow_signal_for_terminal_task(
+    terminal_status: TaskStatus,
+) -> None:
+    session_factory = _in_memory_session_factory()
+    cmd_id, claim_token = _seed_command(session_factory, task_status=terminal_status)
+    dispatcher = TemporalCommandDispatcher(client=MagicMock(), session_factory=session_factory)
+    err = temporalio.service.RPCError(
+        "sql: no rows in result set",
+        temporalio.service.RPCStatusCode.NOT_FOUND,
+        b"",
+    )
+
+    dispatcher._record_failure(cmd_id, claim_token, err)
+
+    with session_scope(session_factory) as session:
+        cmd = session.get(TemporalCommand, cmd_id)
+        assert cmd is not None
+        assert cmd.attempts == 1
+        assert cmd.dead_lettered_at is not None
+
+
+def test_dispatcher_retries_missing_workflow_signal_for_active_task_until_max_attempts() -> None:
+    session_factory = _in_memory_session_factory()
+    cmd_id, claim_token = _seed_command(
+        session_factory, task_status=TaskStatus.IN_PROGRESS, attempts=0
+    )
+    dispatcher = TemporalCommandDispatcher(
+        client=MagicMock(), session_factory=session_factory, max_attempts=3
+    )
+    not_found = temporalio.service.RPCError(
+        "workflow execution not found",
+        temporalio.service.RPCStatusCode.NOT_FOUND,
+        b"",
+    )
+
+    dispatcher._record_failure(cmd_id, claim_token, not_found)
+
+    with session_scope(session_factory) as session:
+        cmd = session.get(TemporalCommand, cmd_id)
+        assert cmd is not None
+        assert cmd.attempts == 1
+        assert cmd.dead_lettered_at is None
+        cmd.attempts = 2
+        cmd.next_attempt_at = utc_now()
+        session.flush()
+        reclaimed = TemporalCommandRepository(session).claim_pending(limit=1, lease_seconds=30)[0]
+        assert reclaimed.claim_token is not None
+        next_token = reclaimed.claim_token
+
+    dispatcher._record_failure(cmd_id, next_token, RuntimeError("still failing"))
+
+    with session_scope(session_factory) as session:
+        cmd = session.get(TemporalCommand, cmd_id)
+        assert cmd is not None
+        assert cmd.attempts == 3
+        assert cmd.dead_lettered_at is not None
