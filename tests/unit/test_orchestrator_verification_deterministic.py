@@ -9,7 +9,7 @@ import pytest
 import orchestrator.verification as verification_module
 from db.enums import WorkerRuntimeMode
 from orchestrator.state import OrchestratorState
-from workers import WorkerResult, WorkerTestResult
+from workers import WorkerCommand, WorkerResult, WorkerTestResult
 
 
 def _state() -> OrchestratorState:
@@ -357,3 +357,53 @@ async def test_run_deterministic_verification_skips_placeholder_only_commands() 
     assert metadata["commands"] == []
     assert metadata["status"] == "warning"
     mock_worker.run.assert_not_called()
+
+
+@pytest.mark.anyio
+async def test_run_deterministic_verification_runs_commands_independently() -> None:
+    state = _state()
+    state.task_spec.verification_commands = [
+        ".venv/bin/pytest -q",
+        ".venv/bin/ruff check .",
+        'rg -n "legacy" .',
+    ]
+    mock_worker = AsyncMock()
+    mock_worker.run.side_effect = [
+        WorkerResult(
+            status="success",
+            summary="pytest passed",
+            commands_run=[WorkerCommand(command=".venv/bin/pytest -q", exit_code=0)],
+        ),
+        WorkerResult(
+            status="failure",
+            summary="not found",
+            commands_run=[WorkerCommand(command=".venv/bin/ruff check .", exit_code=127)],
+            stderr="ruff: not found",
+        ),
+        WorkerResult(
+            status="success",
+            summary="rg clean",
+            commands_run=[WorkerCommand(command='rg -n "legacy" .', exit_code=0)],
+        ),
+    ]
+
+    status, summary, metadata = await verification_module.run_deterministic_verification(
+        state,
+        worker_factory={"shell": mock_worker},
+    )
+
+    assert status == "failed"
+    assert "2/3 command(s) passed" in summary
+    assert "exit 127" in summary
+    assert mock_worker.run.await_count == 3
+    assert metadata is not None
+    assert metadata["reason_code"] == "verification_tool_missing"
+    assert metadata["passed_commands"] == [".venv/bin/pytest -q", 'rg -n "legacy" .']
+    assert metadata["failed_commands"] == [".venv/bin/ruff check ."]
+    assert [entry["status"] for entry in metadata["command_results"]] == [
+        "passed",
+        "failed",
+        "passed",
+    ]
+    assert metadata["command_results"][1]["exit_code"] == 127
+    assert metadata["command_results"][1]["reason_code"] == "verification_tool_missing"

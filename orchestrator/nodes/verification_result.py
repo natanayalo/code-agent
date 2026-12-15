@@ -25,12 +25,13 @@ from orchestrator.state import (
 )
 from orchestrator.verification import (
     VERIFICATION_TOOL_MISSING_REASON,
+    VERIFIER_FINDINGS_REASON,
     resolve_verification_commands,
 )
 
 logger = logging.getLogger(__name__)
 
-DEFAULT_INDEPENDENT_VERIFIER_MAX_REPAIR_PASSES = 1
+DEFAULT_INDEPENDENT_VERIFIER_MAX_REPAIR_PASSES = 2
 
 VERIFIER_REPAIR_REQUEST_CONSTRAINT: Final = "independent_verifier_repair_request"
 VERIFIER_REPAIR_PASSES_USED_CONSTRAINT: Final = "independent_verifier_repair_passes_used"
@@ -51,6 +52,15 @@ _VERIFIER_REPAIRABLE_WORKER_FAILURE_KINDS: Final = frozenset(
         "tool_runtime",
     }
 )
+_UNAVAILABLE_INDEPENDENT_VERIFIER_REASONS: Final = frozenset(
+    {
+        "infra_verifier_unavailable",
+        "no_verifier_worker",
+        "no_result",
+        "skip_no_files_changed",
+        "skip_read_only_or_no_changes",
+    }
+)
 
 
 def _resolve_verifier_repair_handoff_budget(state: OrchestratorState) -> tuple[int, int]:
@@ -65,13 +75,26 @@ def _cleanup_verifier_repair_handoff_constraints(constraints: Mapping[str, Any])
     return cleaned
 
 
+def _is_repairable_verifier_finding(item: VerificationReportItem) -> bool:
+    """Return True when independent_verifier returned blocking findings as a warning."""
+    return (
+        item.label == "independent_verifier"
+        and item.status == "warning"
+        and item.reason_code == VERIFIER_FINDINGS_REASON
+    )
+
+
 def _build_verifier_repair_task_text(
     state: OrchestratorState,
     report: VerificationReport,
 ) -> str:
     """Create a focused repair task from failed verification checks."""
     task_text = state.normalized_task_text or state.task.task_text
-    failed_checks = [item for item in report.items if item.status == "failed"]
+    failed_checks = [
+        item
+        for item in report.items
+        if item.status == "failed" or _is_repairable_verifier_finding(item)
+    ]
     verification_commands = resolve_verification_commands(state)
 
     lines = [
@@ -170,14 +193,29 @@ def _check_independent_verifier(
     )
 
 
+def _has_substantive_independent_verdict(
+    enable_independent_verifier: bool,
+    independent_verifier_outcome: tuple[Literal["passed", "failed", "warning"], str] | None,
+    independent_verifier_reason_code: str | None,
+) -> bool:
+    """Return True when the independent verifier produced an actionable review verdict."""
+    if not enable_independent_verifier or independent_verifier_outcome is None:
+        return False
+    return independent_verifier_reason_code not in _UNAVAILABLE_INDEPENDENT_VERIFIER_REASONS
+
+
 def _check_deterministic_commands(
     state: OrchestratorState,
     deterministic_verifier_outcome: tuple[Literal["passed", "failed", "warning"], str] | None,
     deterministic_verifier_metadata: dict[str, Any] | None,
+    *,
+    advisory_only: bool = False,
 ) -> VerificationReportItem | None:
     if deterministic_verifier_outcome is None:
         return None
     status, summary = deterministic_verifier_outcome
+    if advisory_only and status == "failed":
+        status = "warning"
     return VerificationReportItem(
         label="deterministic_commands",
         status=status,
@@ -524,6 +562,18 @@ def _check_post_run_lint(state: OrchestratorState) -> VerificationReportItem:
         )
 
 
+def _build_incomplete_delivery_result(result: Any, summary: str) -> dict[str, Any]:
+    """Mark a verification failure awaiting manual follow-up as incomplete delivery."""
+    return result.model_copy(
+        update={
+            "status": "failure",
+            "failure_kind": "incomplete_delivery",
+            "summary": summary,
+            "next_action_hint": "await_manual_follow_up",
+        }
+    ).model_dump()
+
+
 def _handle_repair_handoff(
     state: OrchestratorState, report: VerificationReport
 ) -> tuple[dict[str, Any] | None, dict[str, Any] | None, bool, str]:
@@ -545,15 +595,21 @@ def _handle_repair_handoff(
         and result.failure_kind in _VERIFIER_REPAIRABLE_WORKER_FAILURE_KINDS
     )
 
+    has_verifier_findings = any(_is_repairable_verifier_finding(item) for item in report.items)
+    verification_failed_or_findings = report.status == "failed" or has_verifier_findings
+    report_needs_repair = (
+        report.status == "failed" and report.failure_kind in _VERIFIER_REPAIRABLE_FAILURE_KINDS
+    ) or has_verifier_findings
+
     if (
-        report.status == "failed"
-        and report.failure_kind in _VERIFIER_REPAIRABLE_FAILURE_KINDS
+        report_needs_repair
         and used_passes < max_passes
         and (result.status == "success" or repairable_worker_failure)
     ):
-        repair_task_text = _build_verifier_repair_task_text(state, report)
         updated_constraints = dict(constraints)
-        updated_constraints[VERIFIER_REPAIR_REQUEST_CONSTRAINT] = repair_task_text
+        updated_constraints[VERIFIER_REPAIR_REQUEST_CONSTRAINT] = _build_verifier_repair_task_text(
+            state, report
+        )
         updated_constraints[VERIFIER_REPAIR_PASSES_USED_CONSTRAINT] = used_passes + 1
         updated_task = state.task.model_copy(
             update={"constraints": updated_constraints}
@@ -568,39 +624,72 @@ def _handle_repair_handoff(
             updated_task = state.task.model_copy(
                 update={"constraints": cleaned_constraints}
             ).model_dump()
-        if report.status == "failed":
+        if verification_failed_or_findings:
             progress_message = "verification failed after bounded repair attempts"
-            updated_result = result.model_copy(
-                update={
-                    "status": "failure",
-                    "failure_kind": "incomplete_delivery",
-                    "summary": _manual_verifier_handoff_summary(
-                        result.summary,
-                        used_passes=used_passes,
-                        json_payload=result.json_payload,
-                    ),
-                    "next_action_hint": "await_manual_follow_up",
-                }
-            ).model_dump()
+            updated_result = _build_incomplete_delivery_result(
+                result,
+                _manual_verifier_handoff_summary(
+                    result.summary,
+                    used_passes=used_passes,
+                    json_payload=result.json_payload,
+                ),
+            )
         else:
             progress_message = f"verification {report.status} after bounded repair handoff"
 
     if (
-        report.status == "failed"
+        verification_failed_or_findings
         and not repair_handoff_requested
         and (result.status == "success" or repairable_worker_failure)
         and updated_result is None
     ):
-        updated_result = result.model_copy(
-            update={
-                "status": "failure",
-                "failure_kind": "incomplete_delivery",
-                "summary": f"{report.summary}\n\n{result.summary or ''}".strip(),
-                "next_action_hint": "await_manual_follow_up",
-            }
-        ).model_dump()
+        updated_result = _build_incomplete_delivery_result(
+            result, f"{report.summary}\n\n{result.summary or ''}".strip()
+        )
 
     return updated_task, updated_result, repair_handoff_requested, progress_message
+
+
+def _collect_verification_items(
+    state: OrchestratorState,
+    *,
+    enable_independent_verifier: bool,
+    deterministic_verifier_outcome: tuple[Literal["passed", "failed", "warning"], str] | None,
+    deterministic_verifier_metadata: dict[str, Any] | None,
+    independent_verifier_outcome: tuple[Literal["passed", "failed", "warning"], str] | None,
+    independent_verifier_reason_code: str | None,
+) -> list[VerificationReportItem]:
+    """Assemble individual check items for the verification report."""
+    items: list[VerificationReportItem] = [
+        _check_worker_status(state),
+        _check_test_results(state),
+    ]
+    advisory_deterministic = _has_substantive_independent_verdict(
+        enable_independent_verifier,
+        independent_verifier_outcome,
+        independent_verifier_reason_code,
+    )
+    if det_item := _check_deterministic_commands(
+        state,
+        deterministic_verifier_outcome,
+        deterministic_verifier_metadata,
+        advisory_only=advisory_deterministic,
+    ):
+        items.append(det_item)
+    items.extend(
+        [
+            _check_file_changes(state),
+            _check_command_audit(state),
+            _check_post_run_lint(state),
+        ]
+    )
+    if indep_item := _check_independent_verifier(
+        enable_independent_verifier,
+        independent_verifier_outcome,
+        independent_verifier_reason_code,
+    ):
+        items.append(indep_item)
+    return items
 
 
 def verify_result(
@@ -625,37 +714,15 @@ def verify_result(
             "progress_updates": _progress_update(state, "verification skipped: no result"),
         }
 
-    items: list[VerificationReportItem] = []
-
-    items.append(_check_worker_status(state))
-    items.append(_check_test_results(state))
-
-    # 2. Deterministic Verification Commands (from run_deterministic_verification)
-    if det_item := _check_deterministic_commands(
-        state, deterministic_verifier_outcome, deterministic_verifier_metadata
-    ):
-        items.append(det_item)
-
-    # 3. File Changes
-    items.append(_check_file_changes(state))
-
-    # 4. Command Audit
-    items.append(_check_command_audit(state))
-
-    # 5. Post-run lint/format
-    items.append(_check_post_run_lint(state))
-
-    # 6. Optional independent verifier execution (T-158)
-    if indep_item := _check_independent_verifier(
-        enable_independent_verifier,
-        independent_verifier_outcome,
-        independent_verifier_reason_code,
-    ):
-        items.append(indep_item)
-
-    # Calculate overall status
+    items = _collect_verification_items(
+        state,
+        enable_independent_verifier=enable_independent_verifier,
+        deterministic_verifier_outcome=deterministic_verifier_outcome,
+        deterministic_verifier_metadata=deterministic_verifier_metadata,
+        independent_verifier_outcome=independent_verifier_outcome,
+        independent_verifier_reason_code=independent_verifier_reason_code,
+    )
     report_status, report_failure_kind = _resolve_report_status_and_kind(items)
-
     report = VerificationReport(
         status=report_status,
         summary=f"Verification {report_status}: {len(items)} checks run.",

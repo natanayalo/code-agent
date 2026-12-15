@@ -273,3 +273,51 @@ def test_parse_verifier_result_falls_back_to_text_summary() -> None:
     )
     assert status in {"passed", "warning"}
     assert "unstructured output" in summary
+
+
+@pytest.mark.anyio
+async def test_verifier_receives_per_command_advisory_results_without_raw_output() -> None:
+    state = _state()
+    state.task_spec.verification_commands = [".venv/bin/pytest -q", ".venv/bin/ruff check ."]
+    worker = AsyncMock()
+    worker.run.return_value = WorkerResult(
+        status="success", summary='{"status":"passed","summary":"Verified with PATH ruff."}'
+    )
+
+    status, summary, reason_code = await verification_module.run_independent_verifier(
+        state,
+        worker_factory={"codex": worker},
+        deterministic_verification={
+            "commands": [".venv/bin/pytest -q", ".venv/bin/ruff check ."],
+            "passed_commands": [".venv/bin/pytest -q"],
+            "failed_commands": [".venv/bin/ruff check ."],
+            "status": "failed",
+            "reason_code": "verification_tool_missing",
+            "exit_code": 127,
+            "command_results": [
+                {
+                    "command": ".venv/bin/pytest -q",
+                    "status": "passed",
+                    "exit_code": 0,
+                    "stdout_preview": "untrusted stdout secret",
+                },
+                {
+                    "command": ".venv/bin/ruff check .",
+                    "status": "failed",
+                    "exit_code": 127,
+                    "reason_code": "verification_tool_missing",
+                    "stderr_preview": "untrusted stderr secret",
+                },
+            ],
+        },
+    )
+
+    assert (status, summary, reason_code) == ("passed", "Verified with PATH ruff.", None)
+    request = worker.run.call_args.args[0]
+    assert '"passed_commands"' in request.task_text
+    assert '"failed_commands"' in request.task_text
+    assert '"command_results"' in request.task_text
+    assert '"reason_code": "verification_tool_missing"' in request.task_text
+    assert "untrusted stdout secret" not in request.task_text
+    assert "untrusted stderr secret" not in request.task_text
+    assert "advisory baseline evidence" in worker.run.call_args.kwargs["system_prompt"]

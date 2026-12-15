@@ -4,18 +4,17 @@ from __future__ import annotations
 
 import copy
 from collections.abc import Mapping
-from datetime import UTC
 from typing import Any, Literal
 
 from pydantic import Field
 
-from orchestrator.hierarchical_budget_wall_time import compute_human_wait_seconds
+from orchestrator.hierarchical_budget_wall_time import compute_wall_seconds_used
 from orchestrator.state import OrchestratorModel, OrchestratorState, WorkerResult
 from tools.numeric import coerce_non_negative_int_like, coerce_positive_int_like
 
 # Default Whole-Task and Hierarchical Limits
-DEFAULT_INTERACTIVE_TASK_WALL_TIME_SECONDS = 1200
-DEFAULT_UNATTENDED_TASK_WALL_TIME_SECONDS = 600
+DEFAULT_INTERACTIVE_TASK_WALL_TIME_SECONDS = 1500
+DEFAULT_UNATTENDED_TASK_WALL_TIME_SECONDS = 1200
 DEFAULT_SCOUT_TASK_WALL_TIME_SECONDS = 180
 DEFAULT_DEEP_SCOUT_TASK_WALL_TIME_SECONDS = 720
 GLOBAL_MAX_TASK_WALL_TIME_SECONDS = 1800
@@ -59,8 +58,8 @@ class NodeBudgetLimits(SliceBudgetLimits):
 class RepairBudgetLimits(SliceBudgetLimits):
     """Slice budget limits for bounded verifier or review repair passes."""
 
-    max_repair_passes: int = Field(default=2, ge=0, le=GLOBAL_MAX_REPAIR_PASSES)
-    max_verifier_passes: int = Field(default=1, ge=0, le=GLOBAL_MAX_VERIFIER_PASSES)
+    max_repair_passes: int = Field(default=3, ge=0, le=GLOBAL_MAX_REPAIR_PASSES)
+    max_verifier_passes: int = Field(default=2, ge=0, le=GLOBAL_MAX_VERIFIER_PASSES)
     max_review_repair_passes: int = Field(default=1, ge=0, le=GLOBAL_MAX_REVIEW_REPAIR_PASSES)
 
 
@@ -134,21 +133,23 @@ def _extract_non_neg(budget: Mapping[str, Any], key: str, cap: int, default: int
     return min(val if val is not None else default, cap)
 
 
+def _explicit_worker_timeout(b: Mapping[str, Any]) -> int | None:
+    min_secs = (coerce_positive_int_like(b.get("max_minutes")) or 0) * 60
+    return coerce_positive_int_like(b.get("worker_timeout_seconds")) or (min_secs or None)
+
+
 def _resolve_primary_limits(
     b: Mapping[str, Any], mode: str, is_scout: bool, is_deep: bool
 ) -> SliceBudgetLimits:
-    min_secs = (coerce_positive_int_like(b.get("max_minutes")) or 0) * 60
-    raw_timeout = coerce_positive_int_like(b.get("worker_timeout_seconds")) or (
-        min_secs if min_secs > 0 else None
-    )
+    raw_timeout = _explicit_worker_timeout(b)
     if is_deep:
         t, it, tc, r = 360, 5, 16, 0
     elif is_scout:
         t, it, tc, r = 180, 3, 8, 0
     elif mode == "interactive":
-        t, it, tc, r = 600, 8, 24, 2
+        t, it, tc, r = 720, 8, 24, 2
     else:
-        t, it, tc, r = 300, 5, 12, 1
+        t, it, tc, r = 600, 5, 12, 1
 
     return SliceBudgetLimits(
         timeout_seconds=min(raw_timeout or t, 900),
@@ -171,39 +172,31 @@ def _resolve_whole_task_limits(
     else:
         w, c = DEFAULT_UNATTENDED_TASK_WALL_TIME_SECONDS, DEFAULT_UNATTENDED_MAX_WORKER_CALLS
 
-    raw_wall = coerce_positive_int_like(b.get("max_task_wall_time_seconds")) or w
-    max_wall = min(max(raw_wall, primary.timeout_seconds), GLOBAL_MAX_TASK_WALL_TIME_SECONDS)
+    explicit_wall = coerce_positive_int_like(b.get("max_task_wall_time_seconds"))
+    if explicit_wall is not None and _explicit_worker_timeout(b) is None:
+        max_wall = min(explicit_wall, GLOBAL_MAX_TASK_WALL_TIME_SECONDS)
+    else:
+        max_wall = min(
+            max(explicit_wall or w, primary.timeout_seconds), GLOBAL_MAX_TASK_WALL_TIME_SECONDS
+        )
     max_calls = _extract_int(b, "max_worker_calls", GLOBAL_MAX_WORKER_CALLS, c)
-    def_conc = SCOUT_MAX_CONCURRENT_NODES if is_scout else DEFAULT_MAX_CONCURRENT_NODES
-    max_conc = (
-        SCOUT_MAX_CONCURRENT_NODES
-        if is_scout
-        else _extract_int(b, "max_concurrent_nodes", GLOBAL_MAX_CONCURRENT_NODES, def_conc)
+    conc_val = _extract_int(
+        b, "max_concurrent_nodes", GLOBAL_MAX_CONCURRENT_NODES, DEFAULT_MAX_CONCURRENT_NODES
     )
+    max_conc = SCOUT_MAX_CONCURRENT_NODES if is_scout else conc_val
     return max_wall, max_calls, max_conc
 
 
 def _resolve_slice_base(
     b: Mapping[str, Any], prefix: str, pri: SliceBudgetLimits, max_wall: int
 ) -> dict[str, int]:
-    return {
-        "timeout_seconds": min(
-            _extract_int(b, f"{prefix}_timeout_seconds", pri.timeout_seconds, pri.timeout_seconds),
-            max_wall,
-        ),
-        "max_iterations": _extract_int(
-            b, f"{prefix}_max_iterations", pri.max_iterations, pri.max_iterations
-        ),
-        "max_tool_calls": _extract_non_neg(
-            b, f"{prefix}_max_tool_calls", pri.max_tool_calls, pri.max_tool_calls
-        ),
-        "max_shell_commands": _extract_non_neg(
-            b, f"{prefix}_max_shell_commands", pri.max_shell_commands, pri.max_shell_commands
-        ),
-        "max_retries": _extract_non_neg(
-            b, f"{prefix}_max_retries", pri.max_retries, pri.max_retries
-        ),
-    }
+    t_val = _extract_int(b, f"{prefix}_timeout_seconds", pri.timeout_seconds, pri.timeout_seconds)
+    i_val = _extract_int(b, f"{prefix}_max_iterations", pri.max_iterations, pri.max_iterations)
+    res = {"timeout_seconds": min(t_val, max_wall), "max_iterations": i_val}
+    for key in ("max_tool_calls", "max_shell_commands", "max_retries"):
+        val = getattr(pri, key)
+        res[key] = _extract_non_neg(b, f"{prefix}_{key}", val, val)
+    return res
 
 
 def _resolve_node_limits(
@@ -221,13 +214,13 @@ def _resolve_repair_limits(
     max_repair = (
         0
         if is_scout
-        else _extract_non_neg(b, "max_repair_passes", GLOBAL_MAX_REPAIR_PASSES, min(2, max_calls))
+        else _extract_non_neg(b, "max_repair_passes", GLOBAL_MAX_REPAIR_PASSES, min(3, max_calls))
     )
     ver_p = (
         0
         if is_scout
         else min(
-            _extract_non_neg(b, "max_verifier_passes", GLOBAL_MAX_VERIFIER_PASSES, 1),
+            _extract_non_neg(b, "max_verifier_passes", GLOBAL_MAX_VERIFIER_PASSES, 2),
             max_repair,
         )
     )
@@ -271,6 +264,8 @@ def resolve_budget_spec(
     max_wall, max_calls, max_conc = _resolve_whole_task_limits(
         safe_budget, primary, mode, is_scout, is_deep
     )
+    if primary.timeout_seconds > max_wall:
+        primary = primary.model_copy(update={"timeout_seconds": max_wall})
     node = _resolve_node_limits(safe_budget, primary, max_wall, is_scout)
     repair = _resolve_repair_limits(safe_budget, primary, max_wall, max_calls, is_scout)
 
@@ -299,32 +294,6 @@ def _compute_calls_used(state: OrchestratorState, repair_passes_used: int = 0) -
 
     prior_attempts = max(0, (state.attempt_count or 0) - 1)
     return max(fin, prior_attempts + repair_passes_used)
-
-
-def _compute_wall_seconds_used(state: OrchestratorState) -> float:
-    created_ats = [
-        (e.created_at if e.created_at.tzinfo is not None else e.created_at.replace(tzinfo=UTC))
-        for e in state.timeline_events
-        if e.created_at is not None
-    ]
-    timeline_span = (
-        (max(created_ats) - min(created_ats)).total_seconds() if len(created_ats) >= 2 else 0.0
-    )
-    active_timeline_span = max(
-        timeline_span - compute_human_wait_seconds(state.timeline_events), 0.0
-    )
-
-    all_results = [
-        state.result,
-        *(o.result for o in state.node_outcomes),
-        *(p.result for p in state.scout_phase_results),
-    ]
-    summed_wall = sum(
-        float(r.budget_usage.get("wall_clock_seconds") or 0.0)
-        for r in all_results
-        if r and r.budget_usage
-    )
-    return max(active_timeline_span, summed_wall)
 
 
 def _repair_counts(
@@ -356,11 +325,22 @@ def compute_hierarchical_budget_ledger(
         constraints, "independent_review_repair_passes_used", "repair_passes_used"
     )
     repair_passes_used = max(verifier_used + review_used, state.completion_loop.repair_pass or 0)
+    in_flight_repair = (
+        1
+        if (
+            active_slice == "repair"
+            and not count_current_call
+            and state.completion_loop.phase == "repair_requested"
+            and repair_passes_used > 0
+        )
+        else 0
+    )
+    completed_repairs = repair_passes_used - in_flight_repair
 
-    calls_used = _compute_calls_used(state, repair_passes_used=repair_passes_used) + (
+    calls_used = _compute_calls_used(state, repair_passes_used=completed_repairs) + (
         1 if count_current_call else 0
     )
-    wall_seconds_used = _compute_wall_seconds_used(state) + current_call_wall_seconds
+    wall_seconds_used = compute_wall_seconds_used(state) + current_call_wall_seconds
 
     remaining_calls = max(0, spec.max_worker_calls - calls_used)
     remaining_wall_time = max(0.0, float(spec.max_task_wall_time_seconds) - wall_seconds_used)
@@ -371,7 +351,7 @@ def compute_hierarchical_budget_ledger(
         exhausted_dimension = "max_worker_calls"
     elif remaining_wall_time <= 0.0:
         exhausted_dimension = "max_task_wall_time_seconds"
-    elif active_slice == "repair" and repair_passes_used >= spec.repair.max_repair_passes:
+    elif active_slice == "repair" and completed_repairs >= spec.repair.max_repair_passes:
         exhausted_dimension = "max_repair_passes"
 
     return HierarchicalBudgetLedger(
@@ -381,7 +361,7 @@ def compute_hierarchical_budget_ledger(
         max_task_wall_time_seconds=spec.max_task_wall_time_seconds,
         remaining_worker_calls=remaining_calls,
         remaining_wall_time_seconds=round(remaining_wall_time, 2),
-        repair_passes_used=repair_passes_used,
+        repair_passes_used=completed_repairs,
         max_repair_passes=spec.repair.max_repair_passes,
         verifier_repair_passes_used=verifier_used,
         review_repair_passes_used=review_used,

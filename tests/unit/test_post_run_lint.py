@@ -17,7 +17,8 @@ from sandbox import (
     WorkspaceHandle,
 )
 from sandbox.workspace import SandboxArtifact
-from workers import CodexCliWorker, WorkerRequest
+from workers import CodexCliWorker, GeminiCliWorker, WorkerRequest
+from workers.antigravity_cli_adapter import AntigravityCliRuntimeAdapter
 from workers.cli_runtime import CliRuntimeSettings
 from workers.native_agent_models import NativeAgentRunRequest, NativeAgentRunResult
 from workers.post_run_lint import (
@@ -623,3 +624,87 @@ def test_apply_post_run_lint_refresh_preserves_existing_files_when_collectors_em
     assert files_changed == ["workers/codex_cli_worker.py"]
     assert lint_result["status"] == "passed"
     assert len(lint_artifacts) == 0
+
+
+def test_detect_post_run_lint_commands_skips_deleted_files(tmp_path: Path) -> None:
+    """Deleted files in a git checkout must not be passed to ruff."""
+    (tmp_path / ".git").mkdir()
+    (tmp_path / "pyproject.toml").write_text("[tool.ruff]\nline-length = 100\n", encoding="utf-8")
+    (tmp_path / "kept.py").write_text("x = 1\n", encoding="utf-8")
+
+    commands = detect_post_run_lint_commands(
+        repo_path=tmp_path,
+        files_changed=["kept.py", "deleted.py"],
+    )
+    assert commands == [
+        "ruff format -- kept.py",
+        "ruff check --fix -- kept.py",
+    ]
+
+    only_deleted = detect_post_run_lint_commands(
+        repo_path=tmp_path,
+        files_changed=["deleted.py"],
+    )
+    assert only_deleted == []
+
+
+def test_native_antigravity_coding_run_records_post_run_lint(tmp_path: Path) -> None:
+    """Antigravity native runs should trigger post-run lint/format identically to Codex."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "pyproject.toml").write_text("[tool.ruff]\nline-length = 100\n", encoding="utf-8")
+    workspace = WorkspaceHandle(
+        workspace_id="test-workspace",
+        task_id="test-task",
+        workspace_path=repo,
+        repo_path=repo,
+        repo_url="https://example.com/repo.git",
+        branch="main",
+        cleanup_policy=WorkspaceCleanupPolicy(delete_on_success=False, retain_on_failure=True),
+    )
+    worker = GeminiCliWorker(
+        runtime_adapter=AntigravityCliRuntimeAdapter(executable="agy", model="gemini-4-hydrogen")
+    )
+    worker.sandbox_adapter = _NativeLintAdapter()  # type: ignore[assignment]
+    run_request = NativeAgentRunRequest(
+        command=["agy"],
+        prompt="test",
+        repo_path=workspace.repo_path,
+        workspace_path=workspace.workspace_path,
+        read_only_workspace=False,
+    )
+    worker._build_native_agent_run_request = lambda *args, **kwargs: (  # type: ignore[method-assign]
+        run_request,
+        {"memory_delivery": {"complete": True}, "model_execution": None},
+    )
+    native_result = NativeAgentRunResult(
+        status="success",
+        summary="done",
+        command="agy",
+        exit_code=0,
+        duration_seconds=1,
+        timed_out=False,
+        files_changed=["src.py"],
+    )
+    request = WorkerRequest(
+        task_text="change code",
+        repo_url="https://example.com/repo.git",
+        constraints={},
+        read_only=False,
+    )
+    with patch("workers.gemini_cli_worker_native.run_native_agent", return_value=native_result):
+        result = worker._execute_native_runtime(
+            request,
+            workspace=workspace,
+            runtime_settings=CliRuntimeSettings(),
+            runtime_mode=WorkerRuntimeMode.NATIVE_AGENT,
+            system_prompt_override=None,
+            cancel_token=None,
+        )
+
+    assert worker.sandbox_adapter.starts == 1  # type: ignore[attr-defined]
+    assert result.budget_usage["post_run_lint_format"]["ran"] is True
+    assert [item.command for item in result.commands_run[1:]] == [
+        "ruff format -- src.py",
+        "ruff check --fix -- src.py",
+    ]

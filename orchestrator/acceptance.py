@@ -24,7 +24,9 @@ def verification_rejection(state: OrchestratorState) -> tuple[FailureKind, str] 
         return report.failure_kind or "test_regression", report.summary or "Verification failed."
     items = {item.label: item for item in report.items}
     required = {"independent_verifier"} & items.keys()
-    if commands:
+    independent_item = items.get("independent_verifier")
+    independent_passed = independent_item is not None and independent_item.status == "passed"
+    if commands and not independent_passed:
         required.add("deterministic_commands")
     for label in sorted(required):
         item = items.get(label)

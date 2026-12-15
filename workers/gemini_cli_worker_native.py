@@ -49,6 +49,7 @@ from workers.native_agent_runner import (
     NativeAgentRunRequest,
     run_native_agent,
 )
+from workers.post_run_lint import apply_native_post_run_lint, post_run_lint_worker_commands
 from workers.prompt import build_effective_system_prompt
 from workers.prompt_memory import native_memory_delivery_receipt
 from workers.review import ReviewResult
@@ -760,9 +761,23 @@ class GeminiCliWorkerNativeMixin:
             )
         run_request = replace(run_request, cancel_requested=cancel_token)
         native_result = run_native_agent(run_request)
+        post_run_lint_format = apply_native_post_run_lint(
+            sandbox_adapter=getattr(self, "sandbox_adapter", None),
+            request=request,
+            workspace=workspace,
+            read_only_workspace=run_request.read_only_workspace,
+            native_result=native_result,
+            timeout_seconds=runtime_settings.command_timeout_seconds,
+            cancel_token=cancel_token,
+        )
 
         return self._build_worker_result_from_native_run(
-            workspace, native_result, runtime_mode, cancel_token, provider_metadata
+            workspace,
+            native_result,
+            runtime_mode,
+            cancel_token,
+            provider_metadata,
+            post_run_lint_format=post_run_lint_format,
         )
 
     def _build_worker_result_from_native_run(
@@ -772,6 +787,7 @@ class GeminiCliWorkerNativeMixin:
         runtime_mode: WorkerRuntimeMode,
         cancel_token: Callable[[], bool] | None,
         provider_metadata: dict[str, Any] | None = None,
+        post_run_lint_format: dict[str, Any] | None = None,
     ) -> WorkerResult:
         summary = build_failure_summary(
             summary=format_native_run_summary(native_result),
@@ -792,6 +808,11 @@ class GeminiCliWorkerNativeMixin:
                     "sandbox_enabled": getattr(self, "native_sandbox_enabled", True),
                     **(provider_metadata or {}),
                 },
+                **(
+                    {"post_run_lint_format": post_run_lint_format}
+                    if post_run_lint_format is not None
+                    else {}
+                ),
             },
             commands_run=[
                 WorkerCommand(
@@ -799,7 +820,8 @@ class GeminiCliWorkerNativeMixin:
                     exit_code=native_result.exit_code,
                     duration_seconds=native_result.duration_seconds,
                 )
-            ],
+            ]
+            + post_run_lint_worker_commands(post_run_lint_format),
             files_changed=native_result.files_changed,
             artifacts=[*_workspace_artifacts(workspace), *native_result.artifacts],
             diff_text=native_result.diff_text,

@@ -34,6 +34,7 @@ _NATIVE_AGENT_UID: Final[int] = 65532
 DEFAULT_NATIVE_AGENT_MEMORY_LIMIT: Final[str] = "1g"
 DEFAULT_NATIVE_AGENT_CPU_LIMIT: Final[float] = 1.0
 DEFAULT_NATIVE_AGENT_PIDS_LIMIT: Final[int] = 256
+DEFAULT_NATIVE_AGENT_IDLE_TIMEOUT_SECONDS: Final[int] = 240
 _PROTECTED_ENV_PREFIXES: Final[tuple[str, ...]] = (
     "AWS_",
     "DATABASE_",
@@ -280,6 +281,7 @@ class DockerNativeAgentExecutor:
         cpu_limit: float = DEFAULT_NATIVE_AGENT_CPU_LIMIT,
         pids_limit: int = DEFAULT_NATIVE_AGENT_PIDS_LIMIT,
         poll_interval_seconds: float = 0.1,
+        idle_timeout_seconds: int = DEFAULT_NATIVE_AGENT_IDLE_TIMEOUT_SECONDS,
     ) -> None:
         self.image: str = (
             image
@@ -291,6 +293,7 @@ class DockerNativeAgentExecutor:
         self.cpu_limit = cpu_limit
         self.pids_limit = pids_limit
         self.poll_interval_seconds = poll_interval_seconds
+        self.idle_timeout_seconds = max(0, int(idle_timeout_seconds))
 
     def build_run_command(
         self,
@@ -832,6 +835,7 @@ class DockerNativeAgentExecutor:
                 stdin=subprocess.PIPE if prompt is not None else subprocess.DEVNULL,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
+                bufsize=1,
                 text=True,
             )
             if process.stdin is not None:
@@ -858,17 +862,22 @@ class DockerNativeAgentExecutor:
         stderr_chunks: list[str] = []
         stdout_redactor = StreamingRedactor(redactor)
         stderr_redactor = StreamingRedactor(redactor)
+        last_output_at = [started]
 
         def read_stream(
             stream: Any, chunks: list[str], streaming_redactor: StreamingRedactor
         ) -> None:
             if not stream:
                 return
+            read_next = (
+                stream.readline if hasattr(stream, "readline") else lambda: stream.read(4096)
+            )
             try:
                 while True:
-                    chunk = stream.read(4096)
+                    chunk = read_next()
                     if not chunk:
                         break
+                    last_output_at[0] = time.monotonic()
                     safe_chunk = streaming_redactor.push(chunk)
                     if safe_chunk:
                         chunks.append(safe_chunk)
@@ -947,7 +956,13 @@ class DockerNativeAgentExecutor:
                         termination_reason="cancelled",
                         manifest_path=manifest_path,
                     )
-                if time.monotonic() - started > timeout_seconds:
+                now = time.monotonic()
+                wall_timed_out = now - started > timeout_seconds
+                idle_timed_out = (
+                    self.idle_timeout_seconds > 0
+                    and now - last_output_at[0] > self.idle_timeout_seconds
+                )
+                if wall_timed_out or idle_timed_out:
                     if lease is not None:
                         lease.revoke()
                         process.terminate()
@@ -955,12 +970,23 @@ class DockerNativeAgentExecutor:
                     if lease is not None:
                         cleanup_network()
                     stdout, stderr = collect_output(timeout=15)
-                    manifest.update(
-                        {
-                            "termination_reason": "timeout",
-                            "cleanup": cleanup_network(),
-                        }
-                    )
+                    timeout_update: dict[str, Any] = {
+                        "termination_reason": "timeout",
+                        "cleanup": cleanup_network(),
+                        "timeout_reason": (
+                            "idle_timeout"
+                            if idle_timed_out and not wall_timed_out
+                            else "wall_timeout"
+                        ),
+                    }
+                    if idle_timed_out and not wall_timed_out:
+                        timeout_update["idle_timeout_seconds"] = self.idle_timeout_seconds
+                        note = (
+                            f"Native agent produced no output for "
+                            f"{self.idle_timeout_seconds}s (idle timeout)."
+                        )
+                        stderr = f"{stderr.rstrip()}\n{note}\n" if stderr else f"{note}\n"
+                    manifest.update(timeout_update)
                     manifest_path.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
                     return NativeAgentExecution(
                         completed=subprocess.CompletedProcess(

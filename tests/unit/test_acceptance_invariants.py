@@ -172,6 +172,43 @@ def test_verifier_findings_remain_blocking_without_an_infrastructure_failure():
     assert task_acceptance_rejection(state)[0] == "incomplete_delivery"
 
 
+def test_verifier_findings_trigger_bounded_repair_and_exhaustion_fails_delivery():
+    from orchestrator.nodes.verification_result import (
+        VERIFIER_REPAIR_PASSES_USED_CONSTRAINT,
+        VERIFIER_REPAIR_REQUEST_CONSTRAINT,
+        verify_result,
+    )
+
+    state = state_for("summary")
+    updates = verify_result(
+        state,
+        enable_independent_verifier=True,
+        independent_verifier_outcome=("warning", "One acceptance criterion is missing."),
+        independent_verifier_reason_code="verifier_findings",
+    )
+    assert updates["repair_handoff_requested"] is True
+    repair_constraints = updates["task"]["constraints"]
+    assert repair_constraints[VERIFIER_REPAIR_PASSES_USED_CONSTRAINT] == 1
+    assert (
+        "One acceptance criterion is missing."
+        in repair_constraints[VERIFIER_REPAIR_REQUEST_CONSTRAINT]
+    )
+
+    exhausted = state_for("summary")
+    exhausted.task.constraints[VERIFIER_REPAIR_PASSES_USED_CONSTRAINT] = 2
+    exhausted.task.constraints[VERIFIER_REPAIR_REQUEST_CONSTRAINT] = "prior repair"
+    exhausted_updates = verify_result(
+        exhausted,
+        enable_independent_verifier=True,
+        independent_verifier_outcome=("warning", "Still missing criterion."),
+        independent_verifier_reason_code="verifier_findings",
+    )
+    assert "repair_handoff_requested" not in exhausted_updates
+    assert exhausted_updates["result"]["status"] == "failure"
+    assert exhausted_updates["result"]["failure_kind"] == "incomplete_delivery"
+    assert VERIFIER_REPAIR_REQUEST_CONSTRAINT not in exhausted_updates["task"]["constraints"]
+
+
 def test_missing_deterministic_tool_is_distinct_from_a_test_regression():
     from orchestrator.nodes.verification_result import verify_result
 
@@ -197,3 +234,74 @@ def test_delivery_failure_without_worker_result_preserves_failure_kind():
     assert updates["result"].status == "failure"
     assert updates["result"].failure_kind == "incomplete_delivery"
     assert updates["result"].summary == "Missing output"
+
+
+def test_advisory_deterministic_failure_passes_when_independent_verifier_passes():
+    from orchestrator.nodes.verification_result import verify_result
+
+    state = state_for("summary")
+    state.task_spec.verification_commands = [".venv/bin/pytest -q", ".venv/bin/ruff check ."]
+    updates = verify_result(
+        state,
+        enable_independent_verifier=True,
+        deterministic_verifier_outcome=("failed", "Required command missing"),
+        deterministic_verifier_metadata={
+            "exit_code": 127,
+            "reason_code": "verification_tool_missing",
+            "passed_commands": [".venv/bin/pytest -q"],
+            "failed_commands": [".venv/bin/ruff check ."],
+        },
+        independent_verifier_outcome=("passed", "Verified with PATH ruff."),
+    )
+    det_item = next(
+        item
+        for item in updates["verification"]["items"]
+        if item["label"] == "deterministic_commands"
+    )
+    assert det_item["status"] == "warning"
+    assert det_item["reason_code"] == "verification_tool_missing"
+    assert updates["verification"]["status"] == "warning"
+    assert updates["verification"]["failure_kind"] is None
+    assert (
+        updates["verification"]["deterministic_verification"]["reason_code"]
+        == "verification_tool_missing"
+    )
+    verified_state = OrchestratorState.model_validate({**state.model_dump(), **updates})
+    assert task_acceptance_rejection(verified_state) is None
+
+
+def test_advisory_deterministic_tool_missing_lets_independent_failure_trigger_repair():
+    from orchestrator.nodes.verification_result import verify_result
+
+    state = state_for("summary")
+    state.task_spec.verification_commands = [".venv/bin/ruff check ."]
+    updates = verify_result(
+        state,
+        enable_independent_verifier=True,
+        deterministic_verifier_outcome=("failed", "Required command missing"),
+        deterministic_verifier_metadata={
+            "exit_code": 127,
+            "reason_code": "verification_tool_missing",
+        },
+        independent_verifier_outcome=("failed", "Ruff found 11 lint errors."),
+    )
+    assert updates["verification"]["status"] == "failed"
+    assert updates["verification"]["failure_kind"] == "test_regression"
+    assert updates["repair_handoff_requested"] is True
+
+
+def test_deterministic_failure_remains_blocking_when_independent_verifier_unavailable():
+    from orchestrator.nodes.verification_result import verify_result
+
+    state = state_for("summary")
+    state.task_spec.verification_commands = ["pytest -q"]
+    updates = verify_result(
+        state,
+        enable_independent_verifier=True,
+        deterministic_verifier_outcome=("failed", "pytest failed"),
+        deterministic_verifier_metadata={"exit_code": 1},
+        independent_verifier_outcome=("warning", "Verifier unavailable"),
+        independent_verifier_reason_code="infra_verifier_unavailable",
+    )
+    assert updates["verification"]["status"] == "failed"
+    assert updates["verification"]["failure_kind"] == "test_regression"

@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 
-from orchestrator.state import TaskTimelineEventState
+from orchestrator.state import OrchestratorState, TaskTimelineEventState
 
 _APPROVAL_CLOSE_EVENTS = frozenset({"approval_granted", "approval_rejected"})
 _INTERACTION_CLOSE_EVENTS = frozenset({"interaction_resolved", "human_interaction_resolved"})
@@ -88,3 +88,28 @@ def compute_human_wait_seconds(events: Sequence[TaskTimelineEventState]) -> floa
         intervals.append((pending_interaction, max_ts))
 
     return _merge_interval_seconds(intervals)
+
+
+def compute_wall_seconds_used(state: OrchestratorState) -> float:
+    """Return active wall-clock seconds excluding human approval and interaction waits."""
+    created_ats = [
+        _to_utc(event.created_at) for event in state.timeline_events if event.created_at is not None
+    ]
+    timeline_span = (
+        (max(created_ats) - min(created_ats)).total_seconds() if len(created_ats) >= 2 else 0.0
+    )
+    active_timeline_span = max(
+        timeline_span - compute_human_wait_seconds(state.timeline_events), 0.0
+    )
+
+    all_results = [
+        state.result,
+        *(outcome.result for outcome in state.node_outcomes),
+        *(phase.result for phase in state.scout_phase_results),
+    ]
+    summed_wall = sum(
+        float(result.budget_usage.get("wall_clock_seconds") or 0.0)
+        for result in all_results
+        if result and result.budget_usage
+    )
+    return max(active_timeline_span, summed_wall)

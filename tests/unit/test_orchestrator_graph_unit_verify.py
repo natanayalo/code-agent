@@ -97,7 +97,7 @@ def test_verify_result_queues_repair_for_repairable_worker_failure() -> None:
     assert res["verification"]["status"] == "failed"
     assert res["verification"]["failure_kind"] == "worker_failure"
     assert res["repair_handoff_requested"] is True
-    assert "queued bounded repair handoff (1/1)" in res["progress_updates"][-1]
+    assert "queued bounded repair handoff (1/2)" in res["progress_updates"][-1]
     assert res["task"]["constraints"]["independent_verifier_repair_passes_used"] == 1
 
 
@@ -202,7 +202,7 @@ def test_verify_result_queues_bounded_repair_handoff_after_verifier_failure() ->
 
     assert res["verification"]["status"] == "failed"
     assert res["repair_handoff_requested"] is True
-    assert "queued bounded repair handoff (1/1)" in res["progress_updates"][-1]
+    assert "queued bounded repair handoff (1/2)" in res["progress_updates"][-1]
     constraints = res["task"]["constraints"]
     assert constraints["independent_verifier_repair_passes_used"] == 1
     repair_text = constraints["independent_verifier_repair_request"]
@@ -247,7 +247,7 @@ def test_verify_result_stops_after_bounded_repair_attempts() -> None:
                 "task_text": "demo",
                 "constraints": {
                     "independent_verifier_repair_request": "repair text",
-                    "independent_verifier_repair_passes_used": 1,
+                    "independent_verifier_repair_passes_used": 2,
                 },
                 "budget": {"max_retries": 1},
             },
@@ -266,10 +266,10 @@ def test_verify_result_stops_after_bounded_repair_attempts() -> None:
     assert res["verification"]["status"] == "failed"
     assert "repair_handoff_requested" not in res
     assert "independent_verifier_repair_request" not in res["task"]["constraints"]
-    assert res["task"]["constraints"]["independent_verifier_repair_passes_used"] == 1
+    assert res["task"]["constraints"]["independent_verifier_repair_passes_used"] == 2
     assert "verification failed after bounded repair attempts" in res["progress_updates"][-1]
     assert (
-        "Verification is still failing after 1 bounded repair attempt" in res["result"]["summary"]
+        "Verification is still failing after 2 bounded repair attempts" in res["result"]["summary"]
     )
     assert res["result"]["failure_kind"] == "incomplete_delivery"
     assert res["result"]["next_action_hint"] == "await_manual_follow_up"

@@ -6,13 +6,13 @@ import json
 import re
 import shlex
 import tomllib
-from collections.abc import Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
-from sandbox import DockerSandboxContainerError, DockerShellSessionError
+from sandbox import DockerSandboxContainerError, DockerShellSessionError, WorkspaceHandle
 from sandbox.session import DockerShellCommandResult
-from workers.base import ArtifactReference, WorkerCommand
+from workers.base import ArtifactReference, WorkerCommand, WorkerRequest
 from workers.cli_runtime import (
     CliRuntimeExecutionResult,
     ShellSessionProtocol,
@@ -20,6 +20,7 @@ from workers.cli_runtime import (
     collect_changed_files_from_repo_path,
 )
 from workers.native_agent_artifacts import _collect_diff_text_since_ref
+from workers.native_agent_models import NativeAgentRunResult
 
 _DEFAULT_FALLBACK_TEMPLATE_KEY = "{files}"
 _MAKEFILE_CANDIDATES = ("GNUmakefile", "makefile", "Makefile")
@@ -62,52 +63,24 @@ def merge_post_run_lint_results(
     if not new_result:
         return dict(existing_result)
 
-    existing_commands_raw = existing_result.get("commands")
-    new_commands_raw = new_result.get("commands")
-    merged_commands: list[Any] = []
-    if isinstance(existing_commands_raw, list):
-        merged_commands.extend(existing_commands_raw)
-    if isinstance(new_commands_raw, list):
-        merged_commands.extend(new_commands_raw)
+    def _merged(key: str) -> list[Any]:
+        items: list[Any] = []
+        for source in (existing_result.get(key), new_result.get(key)):
+            if isinstance(source, list):
+                items.extend(source)
+        return items
 
-    existing_errors_raw = existing_result.get("errors")
-    new_errors_raw = new_result.get("errors")
-    merged_errors: list[Any] = []
-    if isinstance(existing_errors_raw, list):
-        merged_errors.extend(existing_errors_raw)
-    if isinstance(new_errors_raw, list):
-        merged_errors.extend(new_errors_raw)
-
-    existing_artifacts_raw = existing_result.get("artifacts")
-    new_artifacts_raw = new_result.get("artifacts")
-    merged_artifacts: list[Any] = []
-    if isinstance(existing_artifacts_raw, list):
-        merged_artifacts.extend(existing_artifacts_raw)
-    if isinstance(new_artifacts_raw, list):
-        merged_artifacts.extend(new_artifacts_raw)
-
-    statuses = [status for status in (existing_result.get("status"), new_result.get("status"))]
-    if "warning" in statuses:
-        merged_status = "warning"
-    elif "passed" in statuses:
-        merged_status = "passed"
-    elif "skipped" in statuses:
-        merged_status = "skipped"
-    else:
-        merged_status = "skipped"
-
+    statuses = [existing_result.get("status"), new_result.get("status")]
+    merged_status = next((s for s in ("warning", "passed", "skipped") if s in statuses), "skipped")
     merged_ran = bool(existing_result.get("ran") or new_result.get("ran"))
-    merged_reason = new_result.get("reason")
-    if merged_reason in (None, ""):
-        merged_reason = existing_result.get("reason")
-
+    merged_reason = new_result.get("reason") or existing_result.get("reason")
     return {
         "ran": merged_ran,
         "status": merged_status,
         "reason": None if merged_ran else merged_reason,
-        "commands": merged_commands,
-        "errors": merged_errors,
-        "artifacts": merged_artifacts,
+        "commands": _merged("commands"),
+        "errors": _merged("errors"),
+        "artifacts": _merged("artifacts"),
     }
 
 
@@ -236,6 +209,15 @@ def _makefile_lint_commands(
     return commands
 
 
+def _existing_changed_files(repo_path: Path, files_changed: Sequence[str]) -> list[str]:
+    """Exclude deleted paths when running against a real checkout or populated directory."""
+    has_checkout = (repo_path / ".git").exists()
+    has_any_file = any((repo_path / path).exists() for path in files_changed)
+    if not has_checkout and not has_any_file:
+        return list(files_changed)
+    return [path for path in files_changed if (repo_path / path).is_file()]
+
+
 def detect_post_run_lint_commands(
     *,
     repo_path: Path,
@@ -243,10 +225,11 @@ def detect_post_run_lint_commands(
     fallback_command_template: str | None = None,
 ) -> list[str]:
     """Detect post-run lint/format commands constrained to changed files."""
-    if not files_changed:
+    target_files = _existing_changed_files(repo_path, files_changed)
+    if not target_files:
         return []
 
-    python_files = _python_files_only(files_changed)
+    python_files = _python_files_only(target_files)
     if python_files and _ruff_config_present(repo_path):
         python_args = _render_file_args(python_files)
         return [
@@ -256,14 +239,14 @@ def detect_post_run_lint_commands(
 
     package_commands = _package_json_lint_commands(
         repo_path=repo_path,
-        files_changed=files_changed,
+        files_changed=target_files,
     )
     if package_commands:
         return package_commands
 
     make_commands = _makefile_lint_commands(
         repo_path=repo_path,
-        files_changed=files_changed,
+        files_changed=target_files,
     )
     if make_commands:
         return make_commands
@@ -272,7 +255,7 @@ def detect_post_run_lint_commands(
         return []
 
     template = fallback_command_template.strip()
-    all_files = _render_file_args(files_changed)
+    all_files = _render_file_args(target_files)
     if _DEFAULT_FALLBACK_TEMPLATE_KEY in template:
         command = template.replace(_DEFAULT_FALLBACK_TEMPLATE_KEY, all_files)
     else:
@@ -545,4 +528,50 @@ def _native_lint_artifacts(lint_result: dict[str, Any]) -> list[ArtifactReferenc
         ArtifactReference.model_validate(artifact)
         for artifact in artifact_data
         if isinstance(artifact, dict)
+    ]
+
+
+def apply_native_post_run_lint(
+    *,
+    sandbox_adapter: Any,
+    request: WorkerRequest,
+    workspace: WorkspaceHandle,
+    read_only_workspace: bool,
+    native_result: NativeAgentRunResult,
+    timeout_seconds: int,
+    cancel_token: Callable[[], bool] | None,
+) -> dict[str, Any] | None:
+    """Run native post-run lint/format when enabled and merge workspace updates."""
+    if (
+        read_only_workspace
+        or native_result.status != "success"
+        or not native_result.files_changed
+        or (cancel_token and cancel_token())
+        or request.constraints.get("enable_post_run_lint_format", True) is False
+        or sandbox_adapter is None
+    ):
+        return None
+    files, lint_result, artifacts, refreshed_diff = run_native_post_run_lint(
+        sandbox_adapter=sandbox_adapter,
+        workspace=workspace,
+        files_changed=native_result.files_changed,
+        timeout_seconds=timeout_seconds,
+        fallback_command_template=request.constraints.get("post_run_lint_format_command"),
+        scratch_namespace=request.scratch_namespace,
+    )
+    native_result.files_changed = files
+    native_result.artifacts.extend(artifacts)
+    if refreshed_diff is not None:
+        native_result.diff_text = refreshed_diff
+    return lint_result
+
+
+def post_run_lint_worker_commands(
+    post_run_lint_format: Mapping[str, Any] | None,
+) -> list[WorkerCommand]:
+    """Convert recorded post-run lint command entries into WorkerCommand models."""
+    return [
+        WorkerCommand.model_validate(command)
+        for command in (post_run_lint_format or {}).get("commands", [])
+        if isinstance(command, dict)
     ]
