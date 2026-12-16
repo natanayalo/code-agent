@@ -608,6 +608,12 @@ For Draft PR tasks, workers leave a tested patch for the delivery stage.
 The delivery stage commits and pushes the patch and opens the Draft PR after
 verification and independent review pass.
 
+Set `CODE_AGENT_GITHUB_APP_REQUIRED_REPOS` in the API and worker to a
+comma-separated list of `owner/repo` names to require a broker-issued GitHub App
+token for those repositories. If minting fails, branch and draft PR delivery
+stop with an App credential error, and CI polling and PR reconciliation skip
+the request. Configure the matching App installation in both services first.
+
 Use replay endpoint instead of manually cloning task rows:
 
 - `POST /tasks/{task_id}/replay`

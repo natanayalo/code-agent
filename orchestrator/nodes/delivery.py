@@ -16,7 +16,7 @@ from apps.observability import (
 )
 from db.enums import TimelineEventType, WorkerRunStatus
 from orchestrator.acceptance import verification_rejection
-from orchestrator.github_credentials import resolve_repository_github_token
+from orchestrator.github_credentials import github_app_required, resolve_repository_github_token
 from orchestrator.github_delivery import (
     capture_delivery_metadata,
     publish_draft_pr_from_workspace,
@@ -154,16 +154,22 @@ def _delivery_pr_fields(state: OrchestratorState) -> tuple[str, str]:
     return pr_title, pr_body
 
 
-def _draft_pr_token_failure(
+def _github_delivery_token_failure(
     state: OrchestratorState, gh_token: str | None
 ) -> dict[str, Any] | None:
     assert state.task_spec is not None
-    if gh_token or state.task_spec.delivery_mode != "draft_pr":
+    if gh_token:
         return None
-    msg = (
-        "Delivery failed: GH_TOKEN or GITHUB_TOKEN not found in environment "
-        "(required for PR creation)."
-    )
+    repo_spec = github_repo_spec_from_url(state.task.repo_url) if state.task else None
+    if github_app_required(repo_spec):
+        msg = "Delivery failed: the required GitHub App credential is unavailable."
+    elif state.task_spec.delivery_mode == "draft_pr":
+        msg = (
+            "Delivery failed: GH_TOKEN or GITHUB_TOKEN not found in environment "
+            "(required for PR creation)."
+        )
+    else:
+        return None
     logger.warning(msg)
     return _delivery_failure_response(
         state,
@@ -493,7 +499,7 @@ async def _run_deliver_result(
             secret_registry=secret_registry,
         )
 
-        token_failure = _draft_pr_token_failure(state, gh_token)
+        token_failure = _github_delivery_token_failure(state, gh_token)
         if token_failure is not None:
             return token_failure
 
