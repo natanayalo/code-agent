@@ -64,7 +64,7 @@ def test_installation_exchange_scopes_single_repository(monkeypatch) -> None:
     monkeypatch.setattr(
         app_tokens,
         "urlopen",
-        lambda request, timeout: (opened.append((request, timeout)) or response),
+        lambda request, timeout: opened.append((request, timeout)) or response,
     )
     assert mint_installation_token(config, repo_spec="acme/repo", now=1000) == "installation-token"
     request, timeout = opened[0]
@@ -139,3 +139,34 @@ def test_credential_resolver_precedence_and_environment_opt_out(monkeypatch) -> 
     assert resolve_repository_github_token(**direct_args) == "direct"
     mint.return_value = None
     assert resolve_repository_github_token(**args) == "static-token"
+
+
+def test_required_app_repository_fails_closed_for_all_legacy_credentials(monkeypatch) -> None:
+    monkeypatch.setenv("CODE_AGENT_GITHUB_APP_REQUIRED_REPOS", " owner/other, Owner/SeenemAll ")
+    monkeypatch.setenv("GH_TOKEN", "legacy-token")
+    mint = MagicMock(return_value="seenemall-app-token")
+    monkeypatch.setattr(
+        "orchestrator.github_credentials.resolve_github_app_installation_token", mint
+    )
+    store = MagicMock()
+    args = {
+        "task_id": "task",
+        "task_secrets": {"GH_TOKEN": "direct-token"},
+        "secret_refs": [{"name": "ephem_broker"}],
+        "secret_store": store,
+    }
+    assert (
+        resolve_repository_github_token(**args, repo_spec="OWNER/SEENEMALL")
+        == "seenemall-app-token"
+    )
+    mint.assert_called_once_with(repo_spec="OWNER/SEENEMALL")
+    mint.return_value = None
+    assert resolve_repository_github_token(**args, repo_spec="owner/seenemall") is None
+    store.get_record.assert_not_called()
+    assert resolve_repository_github_token(**args, repo_spec="owner/code-agent") == "direct-token"
+    assert (
+        resolve_repository_github_token(
+            **{**args, "task_secrets": {}, "secret_refs": None}, repo_spec="owner/code-agent"
+        )
+        == "legacy-token"
+    )

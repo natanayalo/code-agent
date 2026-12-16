@@ -13,7 +13,7 @@ from urllib.request import Request, urlopen
 from sqlalchemy.orm import Session
 
 from db.models import Task
-from orchestrator.github_credentials import resolve_repository_github_token
+from orchestrator.github_credentials import github_app_required, resolve_repository_github_token
 from orchestrator.github_repo import github_repo_spec_from_url
 from sandbox.ephemeral_store_postgres import PostgresEphemeralSecretStore
 from sandbox.secrets import SecretRegistry
@@ -51,15 +51,20 @@ def _fetch_current_pull_request(
     if not repo_spec or repo_spec.count("/") != 1:
         return None
     owner, repository = repo_spec.split("/", 1)
-    candidates: list[str | None] = list(
-        dict.fromkeys(
-            candidate
-            for candidate in (token, os.environ.get("GH_TOKEN"), os.environ.get("GITHUB_TOKEN"))
-            if candidate
+    if github_app_required(repo_spec):
+        if not token:
+            return None
+        candidates: list[str | None] = [token]
+    else:
+        candidates = list(
+            dict.fromkeys(
+                candidate
+                for candidate in (token, os.environ.get("GH_TOKEN"), os.environ.get("GITHUB_TOKEN"))
+                if candidate
+            )
         )
-    )
-    if not candidates:
-        candidates.append(None)
+        if not candidates:
+            candidates.append(None)
     for candidate in candidates:
         request = Request(
             "https://api.github.com/repos/"

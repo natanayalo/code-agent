@@ -55,6 +55,27 @@ def test_duplicate_credentials_are_not_retried(monkeypatch, caplog):
     assert "same-token" not in caplog.text
 
 
+def test_app_only_reconciliation_never_retries_with_a_legacy_or_anonymous_request(monkeypatch):
+    from urllib.error import HTTPError
+
+    from orchestrator.github_delivery_reconciliation import _fetch_current_pull_request
+
+    monkeypatch.setenv("CODE_AGENT_GITHUB_APP_REQUIRED_REPOS", "owner/seenemall")
+    monkeypatch.setenv("GH_TOKEN", "legacy-token")
+    failure = HTTPError("https://api.github.com/", 401, "bad token", {}, None)
+    with patch("orchestrator.github_delivery_reconciliation.urlopen", side_effect=failure) as fetch:
+        assert (
+            _fetch_current_pull_request("https://github.com/owner/SeenemAll.git", 1, None) is None
+        )
+        fetch.assert_not_called()
+        assert (
+            _fetch_current_pull_request("https://github.com/owner/SeenemAll.git", 1, "app-token")
+            is None
+        )
+    fetch.assert_called_once()
+    assert fetch.call_args.args[0].get_header("Authorization") == "Bearer app-token"
+
+
 def test_reconciliation_forwards_configured_secret_registry(monkeypatch):
     from sandbox.secrets import (
         RegisteredSecretDefinition,

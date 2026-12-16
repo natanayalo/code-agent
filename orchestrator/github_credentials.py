@@ -21,6 +21,14 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
+def github_app_required(repo_spec: str | None) -> bool:
+    """Return whether this repository accepts only a GitHub App credential."""
+    required = os.environ.get("CODE_AGENT_GITHUB_APP_REQUIRED_REPOS", "")
+    return repo_spec is not None and repo_spec.strip().lower() in {
+        repo.strip().lower() for repo in required.split(",") if repo.strip()
+    }
+
+
 def _is_store_record(record: Any) -> bool:
     return isinstance(record, EphemeralSecretRecord) or (
         isinstance(getattr(record, "value", None), str)
@@ -79,7 +87,19 @@ def resolve_repository_github_token(
     include_environment: bool = True,
     repo_spec: str | None = None,
 ) -> str | None:
-    """Resolve direct task token, eligible task-bound broker token, then environment."""
+    """Resolve the repository's permitted broker credential."""
+    if github_app_required(repo_spec):
+        token = (
+            resolve_github_app_installation_token(repo_spec=repo_spec)
+            if include_environment
+            else None
+        )
+        if not token:
+            logger.warning(
+                "Required GitHub App credential unavailable", extra={"repository": repo_spec}
+            )
+        return token
+
     secrets = task_secrets or {}
     token = secrets.get("GH_TOKEN") or secrets.get("GITHUB_TOKEN")
     if token:
