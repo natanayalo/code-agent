@@ -511,8 +511,9 @@ async def _run_completion_loop_workflow(
 
 
 @pytest.mark.anyio
-async def test_temporal_independent_verifier_request_is_read_only(session_factory):
+async def test_temporal_independent_verifier_request_is_read_only(session_factory, monkeypatch):
     """The real verification activity must not grant mutation tools to its inspector."""
+    monkeypatch.setenv("CODE_AGENT_REPOSITORY_CONFIG", '{"primary_worker":"codex"}')
     worker = _VerifierBoundaryWorker()
     service = TaskExecutionService(
         session_factory=session_factory,
@@ -520,7 +521,7 @@ async def test_temporal_independent_verifier_request_is_read_only(session_factor
         enable_independent_verifier=True,
     )
 
-    _task_id, workflow_result = await _run_completion_loop_workflow(
+    task_id, workflow_result = await _run_completion_loop_workflow(
         session_factory=session_factory,
         service=service,
         submission=TaskSubmission(task_text="Implement main.py"),
@@ -532,6 +533,15 @@ async def test_temporal_independent_verifier_request_is_read_only(session_factor
     verifier_request = worker.verifier_requests[0]
     assert verifier_request.read_only is True
     assert verifier_request.constraints["read_only"] is True
+    with session_scope(session_factory) as session:
+        route_event = session.scalar(
+            select(TaskTimelineEvent).where(
+                TaskTimelineEvent.task_id == task_id,
+                TaskTimelineEvent.event_type == TimelineEventType.TASK_SPEC_AND_ROUTE_GENERATED,
+            )
+        )
+        assert route_event is not None
+        assert route_event.payload["route"]["route_reason"] == "configured_primary_worker"
 
 
 @pytest.mark.anyio

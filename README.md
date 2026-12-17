@@ -29,6 +29,38 @@ The platform is built for one operator-first use case: reliable coding execution
 
 ## Product Boundaries
 
+### Repository registration and worker routing
+
+Set the same `CODE_AGENT_REPOSITORY_CONFIG` JSON on the API and worker. Each key
+under `repos` registers a repository for tasks and manual Scout runs. For example:
+
+```json
+{
+  "primary_worker": "codex",
+  "repos": {
+    "project": {
+      "url": "https://github.com/octocat/example.git",
+      "managed_codex": true,
+      "pip_requirements": true,
+      "github_app_installation_id": "12345678"
+    }
+  }
+}
+```
+
+`primary_worker` selects the execution worker when the request has no explicit
+worker or profile. If that worker has no compatible runtime, the task reports
+it as unavailable. Omit the setting to use automatic worker routing.
+
+Only `url` is required. For GitHub HTTPS repos, `managed_codex` opts the repo
+into the managed Codex executor policy, `pip_requirements` enables dependency
+setup for repos that use requirements files, and `github_app_installation_id`
+selects an installation and requires App credentials for GitHub operations on
+that repo. Configure the App ID and private key through the existing secret
+configuration. Client token scopes, scheduled Scout triggers, and release
+approvals are configured independently. Legacy environment variables still
+work. Remove their duplicate entries when moving a repo into this registration.
+
 ### Read-only schedules
 
 The authenticated schedules API creates read-only dependency reviews, service-health
@@ -38,8 +70,8 @@ schedule visibility in Metrics;
 new schedules start paused. Pause, resume, and trigger remain available through
 the API. Planned management controls and deferred natural-language requests are described in the
 [schedule request design](docs/schedule_request_design.md).
-Set the same `CODE_AGENT_ALLOWED_REPOS` registry on the API and worker; the worker
-checks the key again when each occurrence runs. Supply an explicit IANA timezone.
+The worker checks the registered repo key each time a schedule runs. Supply an
+explicit IANA timezone.
 For example, send a `PUT` to `/schedules/project-dependencies` with:
 
 ```json

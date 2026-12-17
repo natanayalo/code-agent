@@ -21,6 +21,7 @@ from db.enums import WorkerRuntimeMode
 from orchestrator.brain import RuleBasedOrchestratorBrain
 from orchestrator.execution import ProgressNotifier, TaskExecutionService
 from orchestrator.provider_diagnostics import ProviderDiagnosticsService
+from orchestrator.repository_config import load_repository_config
 from repositories import create_engine_from_url, create_session_factory
 from sandbox import DockerSandboxContainerManager
 from sandbox.ephemeral_store_postgres import SessionFactoryEphemeralSecretStore
@@ -342,6 +343,9 @@ def _build_codex_worker(
     ephemeral_store: EphemeralSecretStore,
     secret_registry: SecretRegistry | None = None,
 ) -> CodexCliWorker:
+    configured_patterns = resolved_env.get(CODEX_TRUSTED_REPO_PATTERNS_ENV_VAR, "")
+    trusted_patterns = [p.strip() for p in configured_patterns.split(",") if p.strip()]
+    trusted_patterns.extend(load_repository_config(resolved_env).managed_codex_patterns())
     codex_runtime_mode = _resolve_default_runtime_mode(
         resolved_env.get(CODEX_RUNTIME_MODE_ENV_VAR),
         default=WorkerRuntimeMode.NATIVE_AGENT,
@@ -360,11 +364,7 @@ def _build_codex_worker(
             "workspace-write",
         ),
         native_event_capture_enabled=_is_native_event_capture_enabled(resolved_env),
-        trusted_repo_patterns=(
-            [p.strip() for p in s.split(",") if p.strip()]
-            if (s := resolved_env.get(CODEX_TRUSTED_REPO_PATTERNS_ENV_VAR))
-            else None
-        ),
+        trusted_repo_patterns=trusted_patterns or None,
     )
 
 

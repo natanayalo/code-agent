@@ -20,6 +20,7 @@ from apps.observability import (
 from db.enums import TimelineEventType
 from orchestrator.github_repo import github_repo_spec_from_url
 from orchestrator.nodes.utils import _ensure_state, _progress_update, _timeline_event
+from orchestrator.repository_config import load_repository_config
 from orchestrator.state import OrchestratorState, TaskRequest, is_task_read_only
 from sandbox import WorkspaceManager, WorkspaceMode, WorkspaceRequest
 from workers.base import Worker, WorkerRequest
@@ -123,8 +124,12 @@ def _allows_pip_requirements(repo_url: str | None) -> bool:
     repo = github_repo_spec_from_url(repo_url)
     if not repo or repo.count("/") != 1:
         return False
+    slug = repo.lower()
     configured = os.environ.get("CODE_AGENT_PIP_REQUIREMENTS_REPOS", "")
-    return repo.lower() in {entry.strip().lower() for entry in configured.split(",")}
+    return slug in {entry.strip().lower() for entry in configured.split(",")} or any(
+        registration.pip_requirements and registration.github_slug == slug
+        for registration in load_repository_config().repos.values()
+    )
 
 
 def _makefile_has_target(makefile_path: Any, target: str) -> bool:

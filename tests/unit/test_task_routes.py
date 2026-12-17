@@ -518,13 +518,15 @@ def test_trigger_scout_task_returns_created_snapshot() -> None:
 
     with _task_client(service) as client:
         # override config
-        client.app.state.system_config = SystemConfig(
-            default_image="test",
-            workspace_root="/tmp",
-            scout_repo_key="scout-repo",
-            allowed_repos={"scout-repo": "https://github.com/scout/repo"},
-            scout_branch="main",
-            scout_task_text="Scout text",
+        client.app.state.system_config = SystemConfig.load_from_env(
+            {
+                "CODE_AGENT_REPOSITORY_CONFIG": (
+                    '{"repos":{"scout-repo":{"url":"https://github.com/scout/repo"}}}'
+                ),
+                "CODE_AGENT_SCOUT_REPO_KEY": "scout-repo",
+                "CODE_AGENT_SCOUT_BRANCH": "main",
+                "CODE_AGENT_SCOUT_TASK_TEXT": "Scout text",
+            }
         )
         response = client.post("/tasks/scout/trigger")
 

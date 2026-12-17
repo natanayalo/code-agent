@@ -95,3 +95,15 @@ def test_load_from_env_merges_allowed_repos_with_canonical_precedence() -> None:
         "main": "https://github.com/org/scout",
         "scout": "https://github.com/org/scout",
     }
+
+
+def test_repository_config_rejects_conflicting_urls_for_same_key() -> None:
+    with pytest.raises(ValueError, match="Conflicting repository URLs.*'project'"):
+        SystemConfig.load_from_env(
+            {
+                "CODE_AGENT_ALLOWED_REPOS": "project:https://github.com/org/project",
+                "CODE_AGENT_REPOSITORY_CONFIG": (
+                    '{"repos":{"project":{"url":"https://github.com/another/project"}}}'
+                ),
+            }
+        )
