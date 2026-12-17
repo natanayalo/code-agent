@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import os
 import shlex
 from collections.abc import Awaitable, Callable
 from pathlib import Path
@@ -17,8 +18,9 @@ from apps.observability import (
     set_span_input_output,
 )
 from db.enums import TimelineEventType
+from orchestrator.github_repo import github_repo_spec_from_url
 from orchestrator.nodes.utils import _ensure_state, _progress_update, _timeline_event
-from orchestrator.state import OrchestratorState, is_task_read_only
+from orchestrator.state import OrchestratorState, TaskRequest, is_task_read_only
 from sandbox import WorkspaceManager, WorkspaceMode, WorkspaceRequest
 from workers.base import Worker, WorkerRequest
 
@@ -47,9 +49,8 @@ def _check_env_marker_missing(repo_path: Any) -> bool:
     return False
 
 
-def _determine_setup_command(
-    repo_path: Any, allow_non_reproducible: bool
-) -> tuple[str | None, str | None]:
+def _determine_setup_command(repo_path: Any, task: TaskRequest) -> tuple[str | None, str | None]:
+    allow_non_reproducible = (task.constraints or {}).get("allow_non_reproducible_install", False)
     if (repo_path / "uv.lock").exists():
         return "command -v uv >/dev/null 2>&1 || pip install uv && uv sync", None
     elif (repo_path / "poetry.lock").exists():
@@ -71,8 +72,14 @@ def _determine_setup_command(
     elif (repo_path / "go.mod").exists():
         return "go mod download", None
     elif (repo_path / "requirements.txt").exists():
-        if allow_non_reproducible:
-            return "python3 -m venv .venv && .venv/bin/pip install -r requirements.txt", None
+        allow_pip_requirements = _allows_pip_requirements(task.repo_url)
+        if allow_non_reproducible or allow_pip_requirements:
+            requirements = (
+                "requirements-dev.txt"
+                if allow_pip_requirements and (repo_path / "requirements-dev.txt").is_file()
+                else "requirements.txt"
+            )
+            return f"python3 -m venv .venv && .venv/bin/pip install -r {requirements}", None
         else:
             return (
                 None,
@@ -102,6 +109,15 @@ def _determine_setup_command(
                 "else echo 'make not installed; skipping Makefile setup'; fi"
             ), None
     return None, None
+
+
+def _allows_pip_requirements(repo_url: str | None) -> bool:
+    """Match an operator-configured GitHub repository for pip requirements setup."""
+    repo = github_repo_spec_from_url(repo_url)
+    if not repo or repo.count("/") != 1:
+        return False
+    configured = os.environ.get("CODE_AGENT_PIP_REQUIREMENTS_REPOS", "")
+    return repo.lower() in {entry.strip().lower() for entry in configured.split(",")}
 
 
 def _makefile_has_target(makefile_path: Any, target: str) -> bool:
@@ -428,18 +444,13 @@ async def _run_init_environment(
 
     repo_path = handle.repo_path
 
-    # Selection Policy (T-178)
-    allow_non_reproducible = (state.task.constraints or {}).get(
-        "allow_non_reproducible_install", False
-    )
-
     checks = state.task_spec.verification_commands if state.task_spec and not setup_commands else []
     npm_setup = _locked_npm_setup_commands(repo_path, checks)
     if _can_reuse_initialized_environment(state, repo_path):
         if not npm_setup:
             return {"current_step": "init_environment", "result": None}
     elif not setup_commands:
-        heuristic_cmd, error_msg = _determine_setup_command(repo_path, allow_non_reproducible)
+        heuristic_cmd, error_msg = _determine_setup_command(repo_path, state.task)
         if error_msg:
             return _init_fail(state, error_msg)
         if heuristic_cmd:

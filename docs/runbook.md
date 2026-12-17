@@ -85,6 +85,15 @@ then replay the task. No host-side repository execution is introduced.
 
 Read-only scouts skip automatic dependency setup. An explicit setup command
 from a repository profile follows the existing setup policy.
+
+For a GitHub repository that uses pip requirements files in CI, add its
+`owner/repo` to `CODE_AGENT_PIP_REQUIREMENTS_REPOS` in the trusted API and worker
+configuration. Automatic setup uses `requirements-dev.txt` when present or
+`requirements.txt` otherwise, in the task workspace's `.venv`. Existing
+lockfiles and explicit repository setup commands take precedence. The opt-in
+accepts pip's resolution of transitive dependencies for the named repositories.
+With the option unset, the default lockfile requirement applies.
+
 Managed Codex scouts write their final response to a dedicated file in the run's
 artifact directory. The checkout stays mounted read-only, and the task can
 write that response file without write access to the artifact directory.
