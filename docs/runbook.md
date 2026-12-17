@@ -18,12 +18,16 @@ SeenemAll database schema installed.
    if continuous polling is desired. Pass absolute paths to the native tools
    when scheduling. Set `--minimum-run` to the Actions run that deployed the
    site's initial images.
-3. Dispatch [SeenemAll Release](https://github.com/natanayalo/SeenemAll/actions/workflows/release.yml)
-   on `master`. After reviewing the candidate commit and both digests, approve
-   the `seenemall-production` environment. Wait for the workflow to succeed.
-   Start a new dispatch if a release workflow needs another attempt.
-4. Submit the run ID to the Code Agent operator API and poll its status. Supply
-   the normal API shared secret from the operator's environment.
+3. Open **Deployments** on the Code Agent dashboard. **Start release in GitHub**
+   opens the SeenemAll Release workflow. Run it on `master`, then review the
+   candidate commit and both digests and approve `seenemall-production` in
+   GitHub. Start a new dispatch if the workflow needs another attempt.
+4. Return to **Deployments**. Refresh releases if needed, then choose **Deploy
+   locally** when your release is ready. The dashboard tracks the host runner's
+   result. It uses the configured SeenemAll GitHub App to read release status.
+
+For scripting, submit the run ID to the operator API using the normal API
+shared secret from the operator's environment.
 
 ```powershell
 $headers = @{ 'X-Webhook-Token' = $env:CODE_AGENT_API_SHARED_SECRET }

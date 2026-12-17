@@ -1,0 +1,89 @@
+.deployments-page {
+  flex-direction: column;
+  max-width: 58rem;
+  gap: 1rem;
+}
+
+.deployment-card {
+  background: var(--color-bg-secondary);
+  border: var(--glass-border);
+  border-radius: 0.875rem;
+  padding: clamp(0.875rem, 3vw, 1.5rem);
+  min-width: 0;
+}
+
+.deployment-refresh {
+  color: var(--color-text-primary);
+  background: var(--color-bg-secondary);
+  border: var(--glass-border);
+  border-radius: 0.5rem;
+  min-height: 2.75rem;
+  padding: 0 0.75rem;
+}
+
+.deployment-refresh:disabled {
+  opacity: 0.6;
+}
+
+.deployment-header,
+.deployment-row,
+.deployment-version,
+.deployment-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+}
+
+.deployment-header,
+.deployment-row {
+  justify-content: space-between;
+}
+
+.deployment-header h2,
+.deployment-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.deployment-list {
+  list-style: none;
+  margin: 0.75rem 0 0;
+  padding: 0;
+}
+
+.deployment-row {
+  padding: 1rem 0 0;
+  border-top: var(--color-border-subtle);
+}
+
+.deployment-row + .deployment-row {
+  margin-top: 1rem;
+}
+
+.deployment-actions .btn-primary {
+  margin-top: 0;
+  min-height: 2.75rem;
+}
+
+.deployment-status,
+.deployment-version time {
+  color: var(--color-text-secondary);
+}
+
+.deployment-status {
+  margin-top: 0.25rem;
+}
+
+.deployment-link {
+  color: var(--color-accent-primary);
+  padding-block: 0.45rem;
+}
+
+@media (max-width: 560px) {
+  .deployment-actions {
+    width: 100%;
+    justify-content: space-between;
+  }
+}

@@ -30,9 +30,11 @@ import {
   ProjectMemoryUpsertRequest,
 } from '../types/memory';
 import { ProposalSnapshot, ProposalStatus, ProposalType } from '../types/proposal';
+import { DeploymentStatus, SeenemAllRelease } from '../types/release';
 import { ToolDefinition, SandboxStatusResponse, RuntimeManifest } from '../types/system';
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || '/api';
+const SEENEMALL_DEPLOYMENTS_PATH = '/system/deployments/seenemall';
 type InteractionResponseStatus = 'resolved' | 'rejected' | 'cancelled' | 'pending';
 
 interface TaskInteractionResponsePayload {
@@ -150,6 +152,23 @@ async function fetchWithAuth(
 }
 
 export const api = {
+  deployments: {
+    async list(): Promise<SeenemAllRelease[]> {
+      return await fetchWithAuth(SEENEMALL_DEPLOYMENTS_PATH);
+    },
+
+    async deploy(runId: string): Promise<DeploymentStatus> {
+      return await fetchWithAuth(SEENEMALL_DEPLOYMENTS_PATH, {
+        method: 'POST',
+        body: JSON.stringify({ run_id: runId }),
+      });
+    },
+
+    async status(runId: string): Promise<DeploymentStatus> {
+      return await fetchWithAuth(`${SEENEMALL_DEPLOYMENTS_PATH}/${encodeURIComponent(runId)}`);
+    },
+  },
+
   auth: {
     async login(secret: string): Promise<{ status: string }> {
       return await fetchWithAuth('/auth/login', {
