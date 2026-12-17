@@ -17,6 +17,7 @@ import {
 } from '../types/task';
 import { api } from '../services/api';
 import { isValidHttpUrl } from '../utils/formatters';
+import { SeenemAllMergeDeployButton } from './SeenemAllMergeDeployButton';
 
 export interface OperatorInboxProps {
   interactions: InteractionInboxCard[];
@@ -246,6 +247,11 @@ export function OperatorInbox({
             >
               Inspect Task
             </button>
+            {meta.pr_state === 'open' && !meta.pr_draft && meta.ci_status === 'passed' &&
+              meta.pr_number && meta.head_sha && /^[a-f0-9]{40}$/.test(meta.head_sha) &&
+              meta.pr_url?.toLowerCase() === `https://github.com/natanayalo/seenemall/pull/${meta.pr_number}` && (
+                <SeenemAllMergeDeployButton pr={meta.pr_number} head={meta.head_sha} />
+              )}
             {isTerminal &&
               meta.pr_state !== 'merged' &&
               (meta.ci_status === 'failed' || task.status === TaskStatus.FAILED) && (

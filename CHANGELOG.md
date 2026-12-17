@@ -7,6 +7,14 @@ completed-task ledger; keep completed work here instead.
 
 ### Added
 
+- Feat: merge and deploy approved SeenemAll PRs from the dashboard ([#542](https://github.com/natanayalo/code-agent/pull/542))
+
+- Feat: default to Codex and consolidate repository settings ([#541](https://github.com/natanayalo/code-agent/pull/541))
+
+- Feat: manage SeenemAll deployments from the dashboard ([#539](https://github.com/natanayalo/code-agent/pull/539))
+
+- Feat: hand off approved SeenemAll releases to the local host ([#538](https://github.com/natanayalo/code-agent/pull/538))
+
 - Feat(bridge): add interactive coding defaults, replay, and proposal MCP tools ([#532](https://github.com/natanayalo/code-agent/pull/532))
 
 - Feat(dashboard): add mobile status tabs to TaskBoard ([#531](https://github.com/natanayalo/code-agent/pull/531))
@@ -291,6 +299,8 @@ completed-task ledger; keep completed work here instead.
 
 
 ### Fixed
+
+- Fix: provision pip requirements for opted-in repositories ([#540](https://github.com/natanayalo/code-agent/pull/540))
 
 - Fix: require GitHub App credentials for selected repositories ([#536](https://github.com/natanayalo/code-agent/pull/536))
 

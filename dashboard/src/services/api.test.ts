@@ -10,6 +10,31 @@ describe('api service', () => {
     mockFetch.mockReset();
   });
 
+  it('lists and queues SeenemAll deployments through the authenticated operator API', async () => {
+    const route = '/api/system/deployments/seenemall';
+    const runId = '49934409222';
+    const status = { run_id: runId, state: 'queued' };
+    const response = (data: unknown) => ({
+      ok: true,
+      status: 200,
+      headers: new Map([['content-type', 'application/json']]),
+      json: async () => data,
+    });
+    mockFetch.mockResolvedValueOnce(response([]))
+      .mockResolvedValueOnce(response(status))
+      .mockResolvedValueOnce(response(status));
+
+    expect(await api.deployments.list()).toEqual([]);
+    expect(await api.deployments.deploy(runId)).toEqual(status);
+    expect(await api.deployments.status(runId)).toEqual(status);
+    expect(mockFetch.mock.calls[0][0]).toContain(route);
+    expect(mockFetch.mock.calls[1][0]).toContain(route);
+    expect(mockFetch.mock.calls[1][1]).toMatchObject({
+      method: 'POST', credentials: 'include', body: JSON.stringify({ run_id: runId }),
+    });
+    expect(mockFetch.mock.calls[2][0]).toContain(`${route}/${runId}`);
+  });
+
   describe('fetchWithAuth', () => {
     it('sets credentials to include', async () => {
       mockFetch.mockResolvedValueOnce({

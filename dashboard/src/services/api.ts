@@ -30,9 +30,12 @@ import {
   ProjectMemoryUpsertRequest,
 } from '../types/memory';
 import { ProposalSnapshot, ProposalStatus, ProposalType } from '../types/proposal';
+import { DeploymentStatus, MergeDeployment, MergeDeploymentEligibility, SeenemAllRelease } from '../types/release';
 import { ToolDefinition, SandboxStatusResponse, RuntimeManifest } from '../types/system';
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || '/api';
+const SEENEMALL_DEPLOYMENTS_PATH = '/system/deployments/seenemall';
+const SEENEMALL_MERGE_DEPLOY_PATH = `${SEENEMALL_DEPLOYMENTS_PATH}/merge-deploy`;
 type InteractionResponseStatus = 'resolved' | 'rejected' | 'cancelled' | 'pending';
 
 interface TaskInteractionResponsePayload {
@@ -150,6 +153,38 @@ async function fetchWithAuth(
 }
 
 export const api = {
+  deployments: {
+    async list(): Promise<SeenemAllRelease[]> {
+      return await fetchWithAuth(SEENEMALL_DEPLOYMENTS_PATH);
+    },
+
+    async deploy(runId: string): Promise<DeploymentStatus> {
+      return await fetchWithAuth(SEENEMALL_DEPLOYMENTS_PATH, {
+        method: 'POST',
+        body: JSON.stringify({ run_id: runId }),
+      });
+    },
+
+    async status(runId: string): Promise<DeploymentStatus> {
+      return await fetchWithAuth(`${SEENEMALL_DEPLOYMENTS_PATH}/${encodeURIComponent(runId)}`);
+    },
+
+    async mergeDeployments(): Promise<MergeDeployment[]> {
+      return await fetchWithAuth(SEENEMALL_MERGE_DEPLOY_PATH);
+    },
+
+    async mergeEligibility(pr: number, head: string): Promise<MergeDeploymentEligibility> {
+      return await fetchWithAuth(`${SEENEMALL_MERGE_DEPLOY_PATH}/eligibility/${pr}/${encodeURIComponent(head)}`);
+    },
+
+    async mergeAndDeploy(pr: number, head: string): Promise<MergeDeployment> {
+      return await fetchWithAuth(SEENEMALL_MERGE_DEPLOY_PATH, {
+        method: 'POST',
+        body: JSON.stringify({ pr_number: pr, head_sha: head }),
+      });
+    },
+  },
+
   auth: {
     async login(secret: string): Promise<{ status: string }> {
       return await fetchWithAuth('/auth/login', {

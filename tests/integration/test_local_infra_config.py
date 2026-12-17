@@ -209,10 +209,14 @@ def test_api_and_worker_share_optional_deployment_identity_overrides(
 def test_api_and_worker_share_repository_allowlist_configuration(
     compose_config: dict[str, Any],
 ) -> None:
-    """Scheduled submissions must revalidate against the same registry as the API."""
+    """API and worker receive the same repository selection and setup settings."""
     api_env = compose_config["services"]["api"]["environment"]
     worker_env = compose_config["services"]["worker"]["environment"]
-    for name in ("CODE_AGENT_ALLOWED_REPOS", "CODE_AGENT_SCOUT_ALLOWED_REPOS"):
+    for name in (
+        "CODE_AGENT_ALLOWED_REPOS",
+        "CODE_AGENT_SCOUT_ALLOWED_REPOS",
+        "CODE_AGENT_PIP_REQUIREMENTS_REPOS",
+    ):
         assert api_env[name] == f"${{{name}:-}}"
         assert worker_env[name] == api_env[name]
 

@@ -7,6 +7,7 @@ const mobileNavItems = [
   { label: 'Tasks', to: '/' },
   { label: 'Sessions', to: '/sessions' },
   { label: 'Triggers', to: '/triggers' },
+  { label: 'Deployments', to: '/deployments' },
   { label: 'Idea Inbox', to: '/proposals' },
   { label: 'Knowledge Base', to: '/knowledge-base' },
   { label: 'Metrics', to: '/metrics' },

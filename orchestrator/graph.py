@@ -1840,7 +1840,7 @@ def _routable_execution_profiles(
     """Filter available profiles to those compatible with the task request."""
     SUPPORTED_RUNTIME_MODES: Final = {"native_agent", "tool_loop", "reviewer_only", "planner_only"}
     delivery_mode = state.task_spec.delivery_mode if state.task_spec is not None else None
-    requires_read_only = bool(state.task.constraints.get("read_only"))
+    requires_read_only = bool(state.task.constraints.get("read_only")) or _is_scout_task(state)
 
     selected: dict[str, WorkerProfile] = {}
     for name, profile in profiles.items():
@@ -2022,6 +2022,7 @@ def build_generate_task_spec_and_route_node(
     *,
     available_profiles: Mapping[str, WorkerProfile] | None = None,
     orchestrator_brain: OrchestratorBrain | None = None,
+    primary_worker: WorkerType | None = None,
 ) -> Callable[[OrchestratorState], Awaitable[dict[str, Any]]]:
     """Build one node that derives TaskSpec and route in a single brain call."""
 
@@ -2049,6 +2050,7 @@ def build_generate_task_spec_and_route_node(
                 state_for_route,
                 available_workers,
                 available_profiles=available_profiles,
+                primary_worker=primary_worker,
             )
 
             task_spec_brain_report: TaskSpecBrainMergeReport | None = None
@@ -2073,6 +2075,7 @@ def build_generate_task_spec_and_route_node(
                     available_profiles=available_profiles,
                     unified_method=unified_method,
                     provider_name=provider_name,
+                    primary_worker=primary_worker,
                 )
                 task_spec = _apply_loaded_repo_profile_to_task_spec(state, task_spec)
 
@@ -2476,6 +2479,7 @@ async def _execute_unified_brain_method(
     available_profiles: Mapping[str, WorkerProfile] | None,
     unified_method: Callable[..., Awaitable[Any]],
     provider_name: str,
+    primary_worker: WorkerType | None = None,
 ) -> tuple[TaskSpec, RouteDecision, TaskSpecBrainMergeReport | None, RouteBrainMergeReport | None]:
     task_spec_brain_report: TaskSpecBrainMergeReport | None = None
     route_brain_report: RouteBrainMergeReport | None = None
@@ -2525,6 +2529,7 @@ async def _execute_unified_brain_method(
                 available_workers=available_workers,
                 available_profiles=available_profiles,
                 provider_name=provider_name,
+                primary_worker=primary_worker,
             )
         )
 
@@ -2541,6 +2546,7 @@ def _apply_unified_brain_suggestion(
     available_workers: frozenset[str],
     available_profiles: Mapping[str, WorkerProfile] | None,
     provider_name: str,
+    primary_worker: WorkerType | None = None,
 ) -> tuple[TaskSpec, RouteDecision, TaskSpecBrainMergeReport, RouteBrainMergeReport]:
     if suggestion is None:
         task_spec_brain_report = TaskSpecBrainMergeReport(
@@ -2575,6 +2581,17 @@ def _apply_unified_brain_suggestion(
     task_spec_brain_report.execution_plan = getattr(suggestion, "execution_plan", None)
     task_spec_brain_report.execution_plan_error = getattr(suggestion, "plan_fallback_reason", None)
     state_for_route = state.model_copy(update={"task_spec": task_spec})
+    if primary_worker is not None:
+        route = _compute_primary_worker_route(
+            state_for_route, primary_worker, available_workers, available_profiles
+        )
+        route_brain_report = RouteBrainMergeReport(
+            provider=provider_name,
+            suggested_worker=suggestion.suggested_worker,
+            suggested_profile=suggestion.suggested_profile,
+        )
+        return task_spec, route, task_spec_brain_report, route_brain_report
+
     routable_profiles = (
         _routable_execution_profiles(state_for_route, available_profiles, available_workers)
         if available_profiles
@@ -3408,11 +3425,39 @@ def _compute_route_decision(
     available_workers: frozenset[str],
     *,
     available_profiles: Mapping[str, WorkerProfile] | None = None,
+    primary_worker: WorkerType | None = None,
 ) -> RouteDecision:
     """Compute routing with profile-aware selection when profiles are configured."""
+    if primary_worker is not None and _should_attempt_brain_route(state):
+        return _compute_primary_worker_route(
+            state, primary_worker, available_workers, available_profiles
+        )
     if not available_profiles:
         return _compute_legacy_route_decision(state, available_workers)
     return _compute_profile_route_decision(state, available_workers, available_profiles)
+
+
+def _compute_primary_worker_route(
+    state: OrchestratorState,
+    primary_worker: WorkerType,
+    available_workers: frozenset[str],
+    available_profiles: Mapping[str, WorkerProfile] | None,
+) -> RouteDecision:
+    if primary_worker in available_workers:
+        routable_profiles = (
+            _routable_execution_profiles(state, available_profiles, available_workers)
+            if available_profiles
+            else {}
+        )
+        route = _route_for_worker(
+            worker_type=primary_worker,
+            reason="configured_primary_worker",
+            available_profiles=available_profiles,
+            routable_profiles=routable_profiles,
+        )
+        if route is not None:
+            return route
+    return RouteDecision(chosen_worker=primary_worker, route_reason="runtime_unavailable")
 
 
 def _should_attempt_brain_route(state: OrchestratorState) -> bool:

@@ -10,6 +10,7 @@ import {
   Server,
   Lightbulb,
   Send,
+  Rocket,
 } from 'lucide-react';
 
 interface SidebarItemProps {
@@ -47,6 +48,7 @@ export function Sidebar() {
           <SidebarItem icon={<LayoutDashboard size={20} />} label="Tasks" to="/" />
           <SidebarItem icon={<MessageSquare size={20} />} label="Sessions" to="/sessions" />
           <SidebarItem icon={<Send size={20} />} label="Triggers" to="/triggers" />
+          <SidebarItem icon={<Rocket size={20} />} label="Deployments" to="/deployments" />
           <SidebarItem icon={<Lightbulb size={20} />} label="Idea Inbox" to="/proposals" />
           <SidebarItem icon={<BookOpen size={20} />} label="Knowledge Base" to="/knowledge-base" />
           <SidebarItem icon={<Activity size={20} />} label="Metrics" to="/metrics" />
