@@ -107,6 +107,21 @@ def test_config_reads_inline_newlines_and_file_key(tmp_path) -> None:
     assert file_config is not None and file_config.private_key_pem == "pem"
 
 
+def test_repository_config_rejects_conflicting_installation_ids() -> None:
+    env = {
+        "CODE_AGENT_GITHUB_APP_ID": "123",
+        "CODE_AGENT_GITHUB_APP_PRIVATE_KEY": "test-key",
+        "CODE_AGENT_GITHUB_APP_INSTALLATION_IDS": "owner/seenemall:1234",
+        "CODE_AGENT_REPOSITORY_CONFIG": (
+            '{"repos":{"seenemall":{"url":"https://github.com/owner/SeenemAll.git",'
+            '"github_app_installation_id":"5678"}}}'
+        ),
+    }
+
+    with pytest.raises(ValueError, match="Conflicting GitHub App installations.*owner/seenemall"):
+        load_github_app_config(env)
+
+
 def test_failed_exchange_returns_none_and_environment_resolution_falls_back(monkeypatch) -> None:
     config, _ = _config()
     app_tokens._TOKEN_CACHE._tokens.clear()
