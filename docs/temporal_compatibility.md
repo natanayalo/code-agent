@@ -109,5 +109,11 @@ management APIs, alerting, dashboard work, and active recurring jobs are
 outside this baseline. Any failed capability check blocks scheduling; do not
 expand the version pair silently.
 
-The CI workflow provides a check but does not enforce branch protection. Making
-it a required status check is an external repository-settings follow-up.
+## Required merge check
+
+Verified on 2026-12-18 that the active [protect master ruleset](https://github.com/natanayalo/code-agent/rules/17629045)
+requires `pytest` and `pre-commit` on the default branch and requires pull
+request branches to be up to date. The `pytest` job includes the real-server
+Temporal compatibility step. A failure in that step fails the required check.
+The ruleset lists a deploy-key bypass. Repository policy limits direct deploy-key
+pushes to the generated changelog workflow. [OPS-2 verification](https://github.com/natanayalo/code-agent/issues/457)
