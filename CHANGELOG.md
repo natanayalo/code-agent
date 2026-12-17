@@ -296,6 +296,8 @@ completed-task ledger; keep completed work here instead.
 
 ### Fixed
 
+- Fix: provision pip requirements for opted-in repositories ([#540](https://github.com/natanayalo/code-agent/pull/540))
+
 - Fix: require GitHub App credentials for selected repositories ([#536](https://github.com/natanayalo/code-agent/pull/536))
 
 - Fix(temporal): dead-letter missing terminal workflow commands and cap retries ([#535](https://github.com/natanayalo/code-agent/pull/535))
