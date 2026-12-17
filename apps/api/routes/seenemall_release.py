@@ -44,11 +44,20 @@ def _queue_directory(request: Request) -> Path:
     directory = Path(configured)
     if not directory.is_absolute() or not directory.is_dir():
         raise HTTPException(status_code=503, detail="SeenemAll handoff queue is unavailable.")
-    return directory
+    return directory.resolve()
 
 
-def _release_status(run: Path) -> ReleaseStatus:
-    if run.is_symlink() or not run.is_dir():
+def _queue_entry(directory: Path, run_id: RunId, marker: str = "") -> Path:
+    # Filesystem names come from a canonical integer and a server-owned suffix.
+    name = f"{int(run_id)}{marker}"
+    path = os.path.realpath(directory / name)
+    if not path.startswith(f"{directory}{os.sep}") or path != str(directory / name):
+        raise HTTPException(status_code=404, detail="SeenemAll release request not found.")
+    return Path(path)
+
+
+def _release_status(directory: Path, run_id: RunId) -> ReleaseStatus:
+    if not _queue_entry(directory, run_id).is_dir():
         raise HTTPException(status_code=404, detail="SeenemAll release request not found.")
     markers: tuple[ReleaseState, ...] = (
         "deployed",
@@ -59,15 +68,16 @@ def _release_status(run: Path) -> ReleaseStatus:
         "rollback_failed",
     )
     for marker in markers:
-        if run.with_suffix(f".{marker}").is_file():
-            return ReleaseStatus(run_id=run.name, state=marker)
-    return ReleaseStatus(run_id=run.name, state="queued")
+        if _queue_entry(directory, run_id, f".{marker}").is_file():
+            return ReleaseStatus(run_id=run_id, state=marker)
+    return ReleaseStatus(run_id=run_id, state="queued")
 
 
 @router.post("", status_code=202)
 def queue_release(payload: ReleaseRequest, request: Request) -> ReleaseStatus:
     """Queue or retrieve the existing request for this run without replaying it."""
-    run = _queue_directory(request) / payload.run_id
+    directory = _queue_directory(request)
+    run = _queue_entry(directory, payload.run_id)
     try:
         run.mkdir()
     except FileExistsError:
@@ -79,10 +89,10 @@ def queue_release(payload: ReleaseRequest, request: Request) -> ReleaseStatus:
         ) from exc
     else:
         logger.info("Queued SeenemAll release run %s", payload.run_id)
-    return _release_status(run)
+    return _release_status(directory, payload.run_id)
 
 
 @router.get("/{run_id}")
 def get_release_status(run_id: RunId, request: Request) -> ReleaseStatus:
     """Read a recorded SeenemAll handoff result by GitHub Actions run ID."""
-    return _release_status(_queue_directory(request) / run_id)
+    return _release_status(_queue_directory(request), run_id)

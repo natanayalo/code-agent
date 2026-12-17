@@ -63,6 +63,14 @@ def test_invalid_run_path_cannot_read_queue(client):
     assert client.get(f"{ROUTE}/release-manifest", headers=HEADERS).status_code == 422
 
 
+def test_inbox_symlinks_cannot_be_used_as_requests_or_status(client, tmp_path):
+    (tmp_path / "42").symlink_to(tmp_path.parent, target_is_directory=True)
+    assert client.post(ROUTE, json={"run_id": "42"}, headers=HEADERS).status_code == 404
+    (tmp_path / "43").mkdir()
+    (tmp_path / "43.deployed").symlink_to(__file__)
+    assert client.get(f"{ROUTE}/43", headers=HEADERS).status_code == 404
+
+
 def test_queue_disabled_by_default(client, monkeypatch):
     monkeypatch.delenv("CODE_AGENT_SEENEMALL_RELEASE_QUEUE")
     assert client.post(ROUTE, json={"run_id": "42"}, headers=HEADERS).status_code == 404
