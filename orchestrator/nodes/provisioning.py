@@ -72,14 +72,21 @@ def _determine_setup_command(repo_path: Any, task: TaskRequest) -> tuple[str | N
     elif (repo_path / "go.mod").exists():
         return "go mod download", None
     elif (repo_path / "requirements.txt").exists():
-        allow_pip_requirements = _allows_pip_requirements(task.repo_url)
-        if allow_non_reproducible or allow_pip_requirements:
+        if _allows_pip_requirements(task.repo_url):
             requirements = (
                 "requirements-dev.txt"
-                if allow_pip_requirements and (repo_path / "requirements-dev.txt").is_file()
+                if (repo_path / "requirements-dev.txt").is_file()
                 else "requirements.txt"
             )
-            return f"python3 -m venv .venv && .venv/bin/pip install -r {requirements}", None
+            # Large wheels can exceed the sandbox's bounded temporary filesystem.
+            return (
+                "python3 -m venv .venv && mkdir -p .venv/.pip-tmp "
+                '&& TMPDIR="$PWD/.venv/.pip-tmp" .venv/bin/pip install --no-cache-dir '
+                f"-r {requirements}",
+                None,
+            )
+        elif allow_non_reproducible:
+            return "python3 -m venv .venv && .venv/bin/pip install -r requirements.txt", None
         else:
             return (
                 None,

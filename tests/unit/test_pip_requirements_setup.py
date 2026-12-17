@@ -52,4 +52,8 @@ async def test_init_environment_uses_requirements_for_configured_repository(
         assert "Missing lockfile" in result["result"].summary
         shell_worker.run.assert_not_called()
     else:
-        assert expected_setup in shell_worker.run.call_args_list[0][0][0].task_text
+        command = shell_worker.run.call_args_list[0][0][0].task_text
+        assert expected_setup in command
+        if extra_file != "uv.lock":
+            assert 'TMPDIR="$PWD/.venv/.pip-tmp"' in command
+            assert "--no-cache-dir" in command
