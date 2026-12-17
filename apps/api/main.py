@@ -37,6 +37,7 @@ from apps.api.routes.metrics import router as metrics_router  # noqa: E402
 from apps.api.routes.proposals import router as proposals_router  # noqa: E402
 from apps.api.routes.readiness_alerts import router as readiness_alerts_router  # noqa: E402
 from apps.api.routes.schedules import router as schedules_router  # noqa: E402
+from apps.api.routes.seenemall_release import router as seenemall_release_router  # noqa: E402
 from apps.api.routes.sessions import router as sessions_router  # noqa: E402
 from apps.api.routes.system import router as system_router  # noqa: E402
 from apps.api.routes.tasks import router as tasks_router  # noqa: E402
@@ -241,6 +242,7 @@ def _register_routers(app: FastAPI) -> None:
     app.include_router(schedules_router)
     app.include_router(sessions_router)
     app.include_router(system_router)
+    app.include_router(seenemall_release_router)
     app.include_router(knowledge_base_router)
     app.include_router(webhook_router)
     app.include_router(github_router)
