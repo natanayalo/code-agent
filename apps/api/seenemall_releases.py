@@ -81,12 +81,12 @@ def _stage(client: httpx.Client, run: _GitHubRun) -> ReleaseStage:
     return "building"
 
 
-def fetch_seenemall_releases() -> list[SeenemAllRelease]:
-    """Fetch up to five workflow runs. The Windows runner verifies any deployment."""
+def seenemall_github_client() -> httpx.Client:
+    """Use the repository's App installation for dashboard operations."""
     token = resolve_github_app_installation_token(repo_spec=REPOSITORY)
     if not token:
         raise RuntimeError("SeenemAll GitHub App is unavailable")
-    with httpx.Client(
+    return httpx.Client(
         base_url=f"https://api.github.com/repos/{REPOSITORY}/",
         timeout=8.0,
         headers={
@@ -94,7 +94,12 @@ def fetch_seenemall_releases() -> list[SeenemAllRelease]:
             "Accept": "application/vnd.github+json",
             "X-GitHub-Api-Version": "2022-11-28",
         },
-    ) as client:
+    )
+
+
+def fetch_seenemall_releases() -> list[SeenemAllRelease]:
+    """Fetch up to five manual workflow runs. The host verifies each deployment."""
+    with seenemall_github_client() as client:
         response = client.get(
             "actions/workflows/release.yml/runs",
             params={"branch": "master", "event": "workflow_dispatch", "per_page": 5},

@@ -9,10 +9,20 @@ from typing import Annotated, Literal
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request
-from pydantic import BaseModel, ConfigDict, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
-from apps.api.dependencies import get_api_auth_config, require_any_valid_auth
-from apps.api.seenemall_releases import SeenemAllRelease, fetch_seenemall_releases
+from apps.api.dependencies import (
+    enforce_csrf_protection,
+    get_api_auth_config,
+    require_any_valid_auth,
+    require_dashboard_user,
+)
+from apps.api.seenemall_merge import MergeNotReady, check_ready, merge_reviewed_head
+from apps.api.seenemall_releases import (
+    SeenemAllRelease,
+    fetch_seenemall_releases,
+    seenemall_github_client,
+)
 
 logger = logging.getLogger(__name__)
 router = APIRouter(
@@ -24,6 +34,8 @@ RunId = Annotated[str, StringConstraints(pattern=r"^[1-9][0-9]{0,17}$", strict=T
 ReleaseState = Literal[
     "queued", "deployed", "already_current", "rejected", "failed", "rolled_back", "rollback_failed"
 ]
+PullNumber = Annotated[int, Field(gt=0, lt=10**12)]
+Commit = Annotated[str, StringConstraints(pattern=r"^[a-f0-9]{40}$")]
 
 
 class ReleaseRequest(BaseModel):
@@ -45,6 +57,30 @@ class DashboardRelease(SeenemAllRelease):
     deployment: ReleaseState | None
 
 
+class MergeDeployRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    pr_number: PullNumber
+    head_sha: Commit
+
+
+class MergeDeployProgress(BaseModel):
+    state: Literal["merging", "testing", "deploying", "rejected", "failed"] = "merging"
+    commit: Commit | None = None
+    run_id: RunId | None = None
+
+
+class DashboardMergeDeploy(MergeDeployRequest):
+    state: ReleaseState | Literal["merging", "testing", "deploying"]
+    commit: Commit | None = None
+    run_id: RunId | None = None
+
+
+class MergeDeployEligibility(BaseModel):
+    eligible: bool
+    reason: str | None = None
+
+
 def _queue_directory(request: Request) -> Path:
     configured = os.environ.get("CODE_AGENT_SEENEMALL_RELEASE_QUEUE")
     if not configured or not get_api_auth_config(request).shared_secret:
@@ -57,9 +93,13 @@ def _queue_directory(request: Request) -> Path:
 
 def _queue_entry(directory: Path, run_id: RunId, marker: str = "") -> Path:
     # Filesystem names come from a canonical integer and a server-owned suffix.
-    name = f"{int(run_id)}{marker}"
-    path = os.path.realpath(directory / name)
-    if not path.startswith(f"{directory}{os.sep}") or path != str(directory / name):
+    return _queue_child(directory, f"{int(run_id)}{marker}")
+
+
+def _queue_child(directory: Path, name: str) -> Path:
+    target = directory / name
+    path = os.path.realpath(target)
+    if not path.startswith(f"{directory}{os.sep}") or path != str(target):
         raise HTTPException(status_code=404, detail="SeenemAll release request not found.")
     return Path(path)
 
@@ -120,6 +160,90 @@ def queue_release(payload: ReleaseRequest, request: Request) -> ReleaseStatus:
     else:
         logger.info("Queued SeenemAll release run %s", payload.run_id)
     return _release_status(directory, payload.run_id)
+
+
+def _intent_path(directory: Path, payload: MergeDeployRequest) -> Path:
+    name = f"pr-{int(payload.pr_number)}-{int(payload.head_sha, 16):040x}"
+    return _queue_child(directory, name)
+
+
+def _merge_status(directory: Path, payload: MergeDeployRequest) -> DashboardMergeDeploy:
+    progress_file = _queue_child(_intent_path(directory, payload), "status.json")
+    progress = MergeDeployProgress()
+    if progress_file.is_file():
+        progress = MergeDeployProgress.model_validate_json(progress_file.read_bytes())
+    state: ReleaseState | Literal["merging", "testing", "deploying"] = progress.state
+    if progress.run_id and _queue_entry(directory, progress.run_id).is_dir():
+        release = _release_status(directory, progress.run_id)
+        state = "deploying" if release.state == "queued" else release.state
+    return DashboardMergeDeploy(
+        **payload.model_dump(), state=state, commit=progress.commit, run_id=progress.run_id
+    )
+
+
+@router.get("/merge-deploy")
+def list_merge_deployments(request: Request) -> list[DashboardMergeDeploy]:
+    directory = _queue_directory(request)
+    records: list[DashboardMergeDeploy] = []
+    for path in directory.glob("pr-*-*"):
+        if not path.is_dir() or path.resolve() != path:
+            continue
+        try:
+            _, number, head = path.name.split("-", 2)
+            payload = MergeDeployRequest(pr_number=int(number), head_sha=head)
+            if _intent_path(directory, payload) == path:
+                records.append(_merge_status(directory, payload))
+        except (HTTPException, OSError, ValueError):
+            logger.warning("Ignoring invalid SeenemAll merge deployment record")
+    return sorted(records, key=lambda item: item.pr_number, reverse=True)
+
+
+@router.get("/merge-deploy/eligibility/{pr_number}/{head_sha}")
+def merge_deploy_eligibility(
+    pr_number: PullNumber, head_sha: Commit, request: Request
+) -> MergeDeployEligibility:
+    directory = _queue_directory(request)
+    if not (directory / ".dashboard-deploy-v1").is_file():
+        return MergeDeployEligibility(eligible=False)
+    try:
+        with seenemall_github_client() as client:
+            return MergeDeployEligibility(eligible=check_ready(client, pr_number, head_sha))
+    except MergeNotReady as exc:
+        return MergeDeployEligibility(eligible=False, reason=str(exc))
+    except (httpx.HTTPError, RuntimeError, ValueError, TypeError, KeyError) as exc:
+        logger.warning("Could not check SeenemAll PR #%s: %s", pr_number, type(exc).__name__)
+        raise HTTPException(status_code=502, detail="Could not check GitHub.") from exc
+
+
+@router.post(
+    "/merge-deploy",
+    status_code=202,
+    dependencies=[Depends(require_dashboard_user), Depends(enforce_csrf_protection)],
+)
+def merge_and_deploy(payload: MergeDeployRequest, request: Request) -> DashboardMergeDeploy:
+    directory = _queue_directory(request)
+    if not (directory / ".dashboard-deploy-v1").is_file():
+        raise HTTPException(
+            status_code=503, detail="The Windows dashboard deployment runner is unavailable."
+        )
+    intent = _intent_path(directory, payload)
+    try:
+        with seenemall_github_client() as client:
+            if check_ready(client, payload.pr_number, payload.head_sha, existing=intent.is_dir()):
+                # Persist the reviewed head before requesting the merge.
+                intent.mkdir(exist_ok=True)
+                merge_reviewed_head(client, payload.pr_number, payload.head_sha)
+    except MergeNotReady as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except (OSError, httpx.HTTPError, RuntimeError, ValueError, TypeError, KeyError) as exc:
+        logger.warning(
+            "Could not start SeenemAll PR #%s: %s", payload.pr_number, type(exc).__name__
+        )
+        raise HTTPException(
+            status_code=502,
+            detail="Could not complete the merge request. Check the PR status or retry.",
+        ) from exc
+    return _merge_status(directory, payload)
 
 
 @router.get("/{run_id}")

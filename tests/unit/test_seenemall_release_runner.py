@@ -46,7 +46,7 @@ def github(monkeypatch):
                 "--repo",
                 runner.REPO,
                 "--name",
-                "seenemall-approved-release",
+                state.get("artifact", "seenemall-approved-release"),
                 "--dir",
                 args[-1],
             )
@@ -113,6 +113,20 @@ def test_reads_approved_image_digests(github, tmp_path):
     assert runner.approved_images("gh", RUN_ID, tmp_path) == IMAGES
 
 
+def test_dashboard_release_requires_matching_commit_and_app_actor(github, tmp_path):
+    github["run"].update(event="push", actor={"login": runner.MERGE_BOT})
+    github["artifact"] = "seenemall-dashboard-release"
+    github["approvals"] = None
+    with pytest.raises(runner.RejectedRelease):
+        runner.approved_images("gh", RUN_ID, tmp_path)
+    with pytest.raises(runner.RejectedRelease, match="requested merge"):
+        runner.approved_images("gh", RUN_ID, tmp_path, dashboard_commit="e" * 40)
+    assert runner.approved_images("gh", RUN_ID, tmp_path, dashboard_commit=COMMIT) == IMAGES
+    github["run"]["actor"] = {"login": "other"}
+    with pytest.raises(runner.RejectedRelease, match="requested merge"):
+        runner.approved_images("gh", RUN_ID, tmp_path, dashboard_commit=COMMIT)
+
+
 @pytest.fixture
 def site(tmp_path, monkeypatch):
     directory = tmp_path / "site"
@@ -155,6 +169,54 @@ def test_poll_activates_only_after_schema_validation_and_healthy_rollout(site, m
     assert target.engine.call_args_list == [
         call("pull", image, timeout=1800) for image in NEW_IMAGES.values()
     ]
+
+
+def test_dashboard_request_waits_for_exact_commit_then_uses_existing_rollout(site, monkeypatch):
+    target, queue = site
+    head = "a" * 40
+    intent = queue / f"pr-54-{head}"
+    intent.mkdir()
+    (queue / RUN_ID).rmdir()
+    run = dict(RUN, status="in_progress")
+
+    def github(executable, *args):
+        path = args[-1]
+        if path.endswith("/pulls/54"):
+            return json.dumps(
+                {
+                    "head": {"sha": head},
+                    "base": {"ref": "master"},
+                    "merged": True,
+                    "merge_commit_sha": COMMIT,
+                    "merged_by": {"login": runner.MERGE_BOT},
+                }
+            )
+        assert f"head_sha={COMMIT}" in path
+        return json.dumps({"workflow_runs": [dict(run, head_sha="e" * 40), run]})
+
+    monkeypatch.setattr(runner, "command", github)
+    images = Mock(return_value=NEW_IMAGES)
+    monkeypatch.setattr(runner, "approved_images", images)
+    runner.poll(target, queue)
+    assert json.loads((intent / "status.json").read_bytes())["state"] == "testing"
+    assert not (queue / RUN_ID).exists()
+    target.rollout.assert_not_called()
+    run["status"] = "completed"
+    runner.poll(target, queue)
+    runner.poll(target, queue)
+    images.assert_called_once_with("gh", RUN_ID, target.directory, dashboard_commit=COMMIT)
+    assert (queue / f"{RUN_ID}.deployed").is_file()
+    assert json.loads((intent / "status.json").read_bytes())["run_id"] == RUN_ID
+
+
+def test_dashboard_run_without_the_original_request_cannot_deploy(site):
+    target, queue = site
+    runner.write_json(
+        queue / RUN_ID / "dashboard.json", {"commit": COMMIT, "request": f"pr-54-{'a' * 40}"}
+    )
+    runner.poll(target, queue)
+    assert (queue / f"{RUN_ID}.rejected").is_file()
+    target.rollout.assert_not_called()
 
 
 def test_failed_rollout_restores_the_original_images(site, monkeypatch):
