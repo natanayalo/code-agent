@@ -19,3 +19,18 @@ export interface DeploymentStatus {
   run_id: string;
   state: DeploymentState;
 }
+
+export interface MergeDeployment {
+  pr_number: number;
+  head_sha: string;
+  state: DeploymentState | 'merging' | 'testing' | 'deploying';
+  commit: string | null;
+  run_id: string | null;
+}
+
+export interface MergeDeploymentEligibility {
+  eligible: boolean;
+  reason: string | null;
+}
+
+export const seenemallMergeDeploymentsKey = ['seenemall-merge-deployments'] as const;

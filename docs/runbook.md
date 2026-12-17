@@ -26,6 +26,22 @@ SeenemAll database schema installed.
    locally** when your release is ready. The dashboard tracks the host runner's
    result. It uses the configured SeenemAll GitHub App to read release status.
 
+### Merge & Deploy from the Operator Inbox
+
+Install the dashboard release workflow on SeenemAll `master`, update the
+Windows runner, and deploy the matching Code Agent API and dashboard. The
+runner advertises support through `.dashboard-deploy-v1` in its existing
+inbox. The App installation needs Contents write and Pull requests and Actions
+read on SeenemAll.
+
+Approve the current SeenemAll PR revision in GitHub. When its checks are green,
+choose **Merge & Deploy** on the PR card in the Operator Inbox. The dashboard
+records the reviewed head and requests the merge through the GitHub App. The
+release workflow waits for CI and E2E at the merged commit. The Windows runner
+matches the build to the dashboard request, then applies the pinned images and
+checks the site. Follow the result in **Deployments**. The manual release link
+still uses GitHub environment approval.
+
 For scripting, submit the run ID to the operator API using the normal API
 shared secret from the operator's environment.
 

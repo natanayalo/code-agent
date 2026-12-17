@@ -7,7 +7,7 @@ import { SeenemAllRelease } from '../types/release';
 import { DeploymentsPage } from './DeploymentsPage';
 
 vi.mock('../services/api', () => ({
-  api: { deployments: { list: vi.fn(), deploy: vi.fn(), status: vi.fn() } },
+  api: { deployments: { list: vi.fn(), deploy: vi.fn(), status: vi.fn(), mergeDeployments: vi.fn() } },
 }));
 
 const release: SeenemAllRelease = {
@@ -28,7 +28,24 @@ function showDeployments() {
 }
 
 describe('DeploymentsPage', () => {
-  beforeEach(() => vi.resetAllMocks());
+  beforeEach(() => {
+    vi.resetAllMocks();
+    vi.mocked(api.deployments.mergeDeployments).mockResolvedValue([]);
+  });
+
+  it('shows a completed merge and deploy request after reopening the page', async () => {
+    vi.mocked(api.deployments.list).mockResolvedValue([]);
+    vi.mocked(api.deployments.mergeDeployments).mockResolvedValue([{
+      pr_number: 54, head_sha: 'a'.repeat(40), state: 'deployed',
+      commit: 'b'.repeat(40), run_id: release.run_id,
+    }]);
+    showDeployments();
+
+    expect(await screen.findByText('Deployed locally')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'View release in GitHub' })).toHaveAttribute(
+      'href', `https://github.com/natanayalo/SeenemAll/actions/runs/${release.run_id}`,
+    );
+  });
 
   it('opens the pending review in GitHub and refreshes the release after approval', async () => {
     vi.mocked(api.deployments.list)

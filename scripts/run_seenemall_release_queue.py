@@ -23,6 +23,9 @@ LOG = logging.getLogger(__name__)
 REPO = "natanayalo/SeenemAll"
 PROJECT = "seenemall-local-release"
 RUN_ID = re.compile(r"[1-9][0-9]{0,17}")
+SHA = re.compile(r"[a-f0-9]{40}")
+MERGE_REQUEST = re.compile(r"pr-([1-9][0-9]{0,11})-([a-f0-9]{40})")
+MERGE_BOT = "seenemall-code-agent[bot]"
 LIVE_SERVICES = ("api", "frontend")
 RESULTS = ("deployed", "already_current", "rejected", "failed", "rolled_back", "rollback_failed")
 
@@ -56,7 +59,9 @@ def image_ref(service: str, value: object) -> str:
     return value
 
 
-def approved_images(gh: str, run_id: str, site: Path) -> dict[str, str]:
+def approved_images(
+    gh: str, run_id: str, site: Path, *, dashboard_commit: str | None = None
+) -> dict[str, str]:
     endpoint = f"repos/{REPO}/actions/runs/{run_id}"
     run = json.loads(command(gh, "api", endpoint))
     commit = run.get("head_sha", "")
@@ -64,24 +69,23 @@ def approved_images(gh: str, run_id: str, site: Path) -> dict[str, str]:
         run.get("id") != int(run_id)
         or run.get("repository", {}).get("full_name") != REPO
         or run.get("head_repository", {}).get("full_name") != REPO
-        or run.get("event") != "workflow_dispatch"
+        or run.get("event") != ("push" if dashboard_commit else "workflow_dispatch")
         or run.get("head_branch") != "master"
         or run.get("conclusion") != "success"
         or run.get("run_attempt") != 1
         or run.get("path", "").split("@", 1)[0] != ".github/workflows/release.yml"
-        or not re.fullmatch(r"[a-f0-9]{40}", commit)
+        or not SHA.fullmatch(commit)
     ):
         raise RejectedRelease(
             "Run must be a successful first attempt of SeenemAll Release on master"
         )
-    approvals = json.loads(command(gh, "api", f"{endpoint}/approvals"))
-    if not any(
-        record["state"] == "approved"
-        and record["user"]["login"] == "natanayalo"
-        and any(env["name"] == "seenemall-production" for env in record["environments"])
-        for record in approvals
-    ):
-        raise RejectedRelease("Missing natanayalo approval for seenemall-production")
+    artifact = "seenemall-approved-release"
+    if dashboard_commit:
+        if commit != dashboard_commit or (run.get("actor") or {}).get("login") != MERGE_BOT:
+            raise RejectedRelease("The dashboard release does not match the requested merge")
+        artifact = "seenemall-dashboard-release"
+    else:
+        verify_environment_approval(gh, endpoint)
     with tempfile.TemporaryDirectory(prefix="release-manifest-", dir=site) as directory:
         command(
             gh,
@@ -91,22 +95,29 @@ def approved_images(gh: str, run_id: str, site: Path) -> dict[str, str]:
             "--repo",
             REPO,
             "--name",
-            "seenemall-approved-release",
+            artifact,
             "--dir",
             directory,
         )
         manifest = json.loads((Path(directory) / "seenemall-release.json").read_text("utf-8"))
     if manifest.get("commit") != commit:
         raise RejectedRelease("Approved image manifest belongs to a different commit")
-    LOG.info("Verified GitHub approval for SeenemAll run %s at %s", run_id, commit)
+    LOG.info("Verified SeenemAll run %s at %s", run_id, commit)
     return {service: image_ref(service, manifest.get(service)) for service in LIVE_SERVICES}
 
 
-def write_overlay(path: Path, run_id: str, images: dict[str, str]) -> None:
-    data = {
-        "x-seenemall-release-run": run_id,
-        "services": {service: {"image": image} for service, image in images.items()},
-    }
+def verify_environment_approval(gh: str, endpoint: str) -> None:
+    approvals = json.loads(command(gh, "api", f"{endpoint}/approvals"))
+    if not any(
+        record["state"] == "approved"
+        and record["user"]["login"] == "natanayalo"
+        and any(env["name"] == "seenemall-production" for env in record["environments"])
+        for record in approvals
+    ):
+        raise RejectedRelease("Missing natanayalo approval for seenemall-production")
+
+
+def write_json(path: Path, data: dict[str, object]) -> None:
     staged = path.with_suffix(".tmp")
     try:
         with staged.open("w", encoding="utf-8") as f:
@@ -116,6 +127,16 @@ def write_overlay(path: Path, run_id: str, images: dict[str, str]) -> None:
         staged.replace(path)
     finally:
         staged.unlink(missing_ok=True)
+
+
+def write_overlay(path: Path, run_id: str, images: dict[str, str]) -> None:
+    write_json(
+        path,
+        {
+            "x-seenemall-release-run": run_id,
+            "services": {service: {"image": image} for service, image in images.items()},
+        },
+    )
 
 
 @dataclass(frozen=True)
@@ -253,10 +274,14 @@ class Site:
         self.smoke(images)
 
 
-def deploy(site: Site, run_id: str) -> str:
+def deploy(site: Site, run_id: str, *, dashboard_commit: str | None = None) -> str:
     if int(run_id) < site.active_run():
         raise RejectedRelease("An equal or newer run is required by the local release baseline")
-    images = approved_images(site.gh, run_id, site.directory)
+    images = (
+        approved_images(site.gh, run_id, site.directory, dashboard_commit=dashboard_commit)
+        if dashboard_commit
+        else approved_images(site.gh, run_id, site.directory)
+    )
     active = site.active if site.active.is_file() else None
     current = site.configured_images(active)
     site.smoke(current)
@@ -295,22 +320,117 @@ def recover(site: Site, queue: Path) -> None:
     site.candidate.unlink()
 
 
+def safe_directory(path: Path) -> bool:
+    attributes = getattr(path.lstat(), "st_file_attributes", 0)
+    return (
+        not (attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT)
+        and not path.is_symlink()
+        and path.is_dir()
+    )
+
+
+def dashboard_merge_commit(site: Site, number: str, expected_head: str) -> str | None:
+    pull = json.loads(command(site.gh, "api", f"repos/{REPO}/pulls/{number}"))
+    if (
+        pull.get("head", {}).get("sha") != expected_head
+        or pull.get("base", {}).get("ref") != "master"
+    ):
+        raise RejectedRelease("The pull request no longer matches the reviewed revision")
+    if not pull.get("merged"):
+        if pull.get("state") == "closed":
+            raise RejectedRelease("The pull request was closed without merging")
+        return None
+    commit = pull.get("merge_commit_sha") or ""
+    if (pull.get("merged_by") or {}).get("login") != MERGE_BOT or not SHA.fullmatch(commit):
+        raise RejectedRelease("The SeenemAll App did not merge the requested PR")
+    return commit
+
+
+def find_dashboard_run(site: Site, commit: str) -> dict[str, object] | None:
+    endpoint = f"repos/{REPO}/actions/workflows/release.yml/runs"
+    response = json.loads(
+        command(
+            site.gh, "api", f"{endpoint}?event=push&branch=master&head_sha={commit}&per_page=10"
+        )
+    )
+    return next((run for run in response["workflow_runs"] if run.get("head_sha") == commit), None)
+
+
+def advance_merge_request(site: Site, queue: Path, request: Path, match: re.Match[str]) -> None:
+    status_file = request / "status.json"
+    status = json.loads(status_file.read_text("utf-8")) if status_file.is_file() else {}
+    if status.get("run_id") or status.get("state") in {"failed", "rejected"}:
+        return
+    commit = dashboard_merge_commit(site, *match.groups())
+    if not commit:
+        return
+    run = find_dashboard_run(site, commit)
+    if not run or run.get("status") != "completed":
+        if status.get("commit") != commit:
+            write_json(status_file, {"state": "testing", "commit": commit})
+        return
+    run_id = str(run.get("id"))
+    if not RUN_ID.fullmatch(run_id):
+        raise RejectedRelease("Invalid dashboard release run ID")
+    if run.get("conclusion") != "success":
+        write_json(status_file, {"state": "failed", "commit": commit, "run_id": run_id})
+        return
+    release = queue / run_id
+    release.mkdir(exist_ok=True)
+    if not safe_directory(release):
+        raise RejectedRelease("Invalid dashboard release inbox entry")
+    write_json(release / "dashboard.json", {"commit": commit, "request": request.name})
+    write_json(status_file, {"state": "deploying", "commit": commit, "run_id": run_id})
+
+
+def poll_merge_requests(site: Site, queue: Path) -> None:
+    for request in queue.glob("pr-*-*"):
+        match = MERGE_REQUEST.fullmatch(request.name)
+        if match is None or not safe_directory(request):
+            continue
+        try:
+            advance_merge_request(site, queue, request, match)
+        except RejectedRelease as exc:
+            LOG.warning("Rejected SeenemAll request %s: %s", request.name, exc)
+            write_json(request / "status.json", {"state": "rejected"})
+        except (OSError, RuntimeError, ValueError, KeyError, TypeError):
+            LOG.warning("Could not check SeenemAll request %s; will retry", request.name)
+
+
+def read_dashboard_commit(queue: Path, request: Path) -> str | None:
+    authorization = request / "dashboard.json"
+    if not authorization.is_file():
+        return None
+    if authorization.is_symlink():
+        raise RejectedRelease("Invalid dashboard release authorization")
+    record = json.loads(authorization.read_text("utf-8"))
+    commit = record.get("commit", "")
+    name = record.get("request", "")
+    if not SHA.fullmatch(commit) or not MERGE_REQUEST.fullmatch(name):
+        raise RejectedRelease("Invalid dashboard release authorization")
+    intent = queue / name
+    if not intent.exists() or not safe_directory(intent):
+        raise RejectedRelease("Missing dashboard merge request")
+    status = json.loads((intent / "status.json").read_text("utf-8"))
+    if status.get("commit") != commit or status.get("run_id") != request.name:
+        raise RejectedRelease("The release does not match its dashboard request")
+    return commit
+
+
 def poll(site: Site, queue: Path) -> None:
     if site.candidate.is_file():
         recover(site, queue)
+    poll_merge_requests(site, queue)
+    (queue / ".dashboard-deploy-v1").touch()
     requests = (entry for entry in queue.iterdir() if RUN_ID.fullmatch(entry.name))
     for request in sorted(requests, key=lambda entry: int(entry.name)):
-        attributes = getattr(request.lstat(), "st_file_attributes", 0)
-        if (
-            attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT
-            or request.is_symlink()
-            or not request.is_dir()
-        ):
+        if not safe_directory(request):
             continue
         if any(request.with_suffix(f".{result}").exists() for result in RESULTS):
             continue
         try:
-            result = deploy(site, request.name)
+            dashboard_commit = read_dashboard_commit(queue, request)
+            result = deploy(site, request.name, dashboard_commit=dashboard_commit)
         except RejectedRelease as exc:
             LOG.warning("Rejected SeenemAll run %s: %s", request.name, exc)
             mark(request, "rejected")
