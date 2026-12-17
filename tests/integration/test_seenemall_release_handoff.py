@@ -288,3 +288,17 @@ def test_merge_and_deploy_requires_runner_operator_and_exact_review(
     assert response.status_code == expected.get(issue, 409)
     assert not merge_github["intent"].exists()
     assert "PUT" not in [method for method, _ in merge_github["requests"]]
+
+
+def test_merge_requests_reject_invalid_heads_and_symlinked_inboxes(client, tmp_path, merge_github):
+    client.cookies.set(DASHBOARD_COOKIE_NAME, create_dashboard_token(SECRET))
+    url = f"{ROUTE}/merge-deploy"
+    headers = {"Origin": DASHBOARD_ORIGIN}
+    response = client.post(url, json={"pr_number": 54, "head_sha": "../escape"}, headers=headers)
+    assert response.status_code == 422
+    merge_github["intent"].symlink_to(tmp_path.parent, target_is_directory=True)
+    response = client.post(
+        url, json={"pr_number": 54, "head_sha": merge_github["head"]}, headers=headers
+    )
+    assert response.status_code == 404
+    assert merge_github["requests"] == []

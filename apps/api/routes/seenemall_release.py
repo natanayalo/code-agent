@@ -93,9 +93,13 @@ def _queue_directory(request: Request) -> Path:
 
 def _queue_entry(directory: Path, run_id: RunId, marker: str = "") -> Path:
     # Filesystem names come from a canonical integer and a server-owned suffix.
-    name = f"{int(run_id)}{marker}"
-    path = os.path.realpath(directory / name)
-    if not path.startswith(f"{directory}{os.sep}") or path != str(directory / name):
+    return _queue_child(directory, f"{int(run_id)}{marker}")
+
+
+def _queue_child(directory: Path, name: str) -> Path:
+    target = directory / name
+    path = os.path.realpath(target)
+    if not path.startswith(f"{directory}{os.sep}") or path != str(target):
         raise HTTPException(status_code=404, detail="SeenemAll release request not found.")
     return Path(path)
 
@@ -159,16 +163,14 @@ def queue_release(payload: ReleaseRequest, request: Request) -> ReleaseStatus:
 
 
 def _intent_path(directory: Path, payload: MergeDeployRequest) -> Path:
-    path = directory / f"pr-{payload.pr_number}-{payload.head_sha}"
-    if path.resolve() != path:
-        raise HTTPException(status_code=404, detail="SeenemAll deployment request not found.")
-    return path
+    name = f"pr-{int(payload.pr_number)}-{int(payload.head_sha, 16):040x}"
+    return _queue_child(directory, name)
 
 
 def _merge_status(directory: Path, payload: MergeDeployRequest) -> DashboardMergeDeploy:
-    progress_file = _intent_path(directory, payload) / "status.json"
+    progress_file = _queue_child(_intent_path(directory, payload), "status.json")
     progress = MergeDeployProgress()
-    if progress_file.is_file() and progress_file.resolve() == progress_file:
+    if progress_file.is_file():
         progress = MergeDeployProgress.model_validate_json(progress_file.read_bytes())
     state: ReleaseState | Literal["merging", "testing", "deploying"] = progress.state
     if progress.run_id and _queue_entry(directory, progress.run_id).is_dir():
@@ -191,7 +193,7 @@ def list_merge_deployments(request: Request) -> list[DashboardMergeDeploy]:
             payload = MergeDeployRequest(pr_number=int(number), head_sha=head)
             if _intent_path(directory, payload) == path:
                 records.append(_merge_status(directory, payload))
-        except (OSError, ValueError):
+        except (HTTPException, OSError, ValueError):
             logger.warning("Ignoring invalid SeenemAll merge deployment record")
     return sorted(records, key=lambda item: item.pr_number, reverse=True)
 
