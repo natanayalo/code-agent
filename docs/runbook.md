@@ -1,5 +1,61 @@
 # Runbook
 
+## Deploy an approved SeenemAll release to Windows Docker Desktop
+
+This opt-in handoff targets the `seenemall-local-release` Compose project
+served at `http://127.0.0.1:13000`. The site must already be running with
+digest-pinned API and frontend images, their Compose health checks, and the
+SeenemAll database schema installed.
+
+1. On the Windows host, create a dedicated inbox outside the site and the
+   repository checkouts. Bind only that inbox into the trusted Code Agent API
+   container. Set `CODE_AGENT_SEENEMALL_RELEASE_QUEUE` to the mounted path on
+   the API. Task executors and bridge tokens have no deployment route access.
+2. Set up Windows Python 3.12, Docker Desktop's `desktop-linux` context, and a
+   logged-in `gh.exe` with access to download SeenemAll Actions artifacts. Run
+   `scripts/run_seenemall_release_queue.py` from a trusted host checkout or an
+   installed copy. Use a scheduled task under the Docker Desktop user's account
+   if continuous polling is desired. Pass absolute paths to the native tools
+   when scheduling. Set `--minimum-run` to the Actions run that deployed the
+   site's initial images.
+3. Dispatch [SeenemAll Release](https://github.com/natanayalo/SeenemAll/actions/workflows/release.yml)
+   on `master`. After reviewing the candidate commit and both digests, approve
+   the `seenemall-production` environment. Wait for the workflow to succeed.
+   Start a new dispatch if a release workflow needs another attempt.
+4. Submit the run ID to the Code Agent operator API and poll its status. Supply
+   the normal API shared secret from the operator's environment.
+
+```powershell
+$headers = @{ 'X-Webhook-Token' = $env:CODE_AGENT_API_SHARED_SECRET }
+$endpoint = 'http://127.0.0.1:8000/system/deployments/seenemall'
+$body = @{ run_id = $runId } | ConvertTo-Json
+Invoke-RestMethod $endpoint -Method Post -Headers $headers -ContentType 'application/json' -Body $body
+Invoke-RestMethod "$endpoint/$runId" -Headers $headers
+```
+
+For a manual host poll, use the same inbox path and initial run ID as the
+scheduled task. The site directory contains the existing `compose.yml` and
+`.env` used by the operator.
+
+```powershell
+python scripts/run_seenemall_release_queue.py --site-dir $siteDir --queue-dir $inboxDir --minimum-run $initialRunId
+```
+
+The host verifies GitHub approval and the commit-bound release artifact. It
+updates only `api` and `frontend`, checks both image digests, then checks the
+homepage and the recommendation proxy. Releases requiring a database migration
+need a separate operator rollout first. The current pins live in
+`release-images.json`. Include it after the base Compose file during manual
+restarts or updates so they use the deployed pins.
+
+`already_current` means the site was healthy at the approved digests and no
+recreation was needed. A failed or interrupted rollout restores the active
+digest pins. If rollback fails, the next poll retries recovery before any other
+request. See `release-runner.log` in the site directory. Repeated submissions of
+the same run return its recorded status. For a transient pre-rollout failure,
+the host operator can requeue it by removing its `<run_id>.failed` file from the
+inbox after resolving the failure.
+
 ## Task completion and delivery acceptance
 
 A worker's `success` is execution evidence, not task acceptance. A task requesting

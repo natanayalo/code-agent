@@ -1,0 +1,87 @@
+"""Exercise the operator-only SeenemAll handoff through Code Agent's application."""
+
+import pytest
+from fastapi.testclient import TestClient
+
+from apps.api.auth import API_SHARED_SECRET_HEADER, ApiAuthConfig
+from apps.api.main import create_app
+
+ROUTE = "/system/deployments/seenemall"
+SECRET = "a" * 32
+HEADERS = {API_SHARED_SECRET_HEADER: SECRET}
+
+
+@pytest.fixture
+def client(tmp_path, monkeypatch):
+    monkeypatch.setenv("CODE_AGENT_SEENEMALL_RELEASE_QUEUE", str(tmp_path))
+    with TestClient(create_app(auth_config=ApiAuthConfig(shared_secret=SECRET))) as test_client:
+        yield test_client
+
+
+def test_queue_and_read_release_without_replaying(client, tmp_path):
+    payload = {"run_id": "49934409222"}
+    detail = f"{ROUTE}/{payload['run_id']}"
+    assert client.get(detail, headers=HEADERS).status_code == 404
+    queued = client.post(ROUTE, json=payload, headers=HEADERS)
+    assert queued.status_code == 202
+    assert queued.json() == {**payload, "state": "queued"}
+    request = tmp_path / payload["run_id"]
+    assert list(request.iterdir()) == []
+    request.with_suffix(".rollback_failed").touch()
+    assert client.get(detail, headers=HEADERS).json() == {**payload, "state": "rollback_failed"}
+    request.with_suffix(".rolled_back").touch()
+    assert client.get(detail, headers=HEADERS).json() == {**payload, "state": "rolled_back"}
+    assert client.post(ROUTE, json=payload, headers=HEADERS).json() == {
+        **payload,
+        "state": "rolled_back",
+    }
+
+
+@pytest.mark.parametrize("headers,expected", [({}, 401), ({"Authorization": "Bearer x"}, 403)])
+def test_operator_authentication_required(client, tmp_path, headers, expected):
+    assert client.post(ROUTE, json={"run_id": "42"}, headers=headers).status_code == expected
+    assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"run_id": "../42"},
+        {"run_id": "42\n"},
+        {"run_id": 42},
+        {"run_id": "042"},
+        {"run_id": "42", "project": "familyfin"},
+        {"run_id": "1" * 19},
+    ],
+)
+def test_only_a_run_id_can_cross_handoff(client, tmp_path, payload):
+    assert client.post(ROUTE, json=payload, headers=HEADERS).status_code == 422
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_invalid_run_path_cannot_read_queue(client):
+    assert client.get(f"{ROUTE}/release-manifest", headers=HEADERS).status_code == 422
+
+
+def test_queue_disabled_by_default(client, monkeypatch):
+    monkeypatch.delenv("CODE_AGENT_SEENEMALL_RELEASE_QUEUE")
+    assert client.post(ROUTE, json={"run_id": "42"}, headers=HEADERS).status_code == 404
+
+
+def test_queue_requires_a_configured_operator_secret(tmp_path, client):
+    with TestClient(create_app(auth_config=ApiAuthConfig(shared_secret=None))) as unprotected_app:
+        assert unprotected_app.post(ROUTE, json={"run_id": "42"}).status_code == 404
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_missing_queue_fails_closed(client, monkeypatch, tmp_path):
+    monkeypatch.setenv("CODE_AGENT_SEENEMALL_RELEASE_QUEUE", str(tmp_path / "missing"))
+    assert client.post(ROUTE, json={"run_id": "42"}, headers=HEADERS).status_code == 503
+
+
+def test_queue_disk_failure_fails_closed(client, tmp_path, monkeypatch):
+    def fail_mkdir(*args, **kwargs):
+        raise PermissionError("read-only inbox")
+
+    monkeypatch.setattr(type(tmp_path), "mkdir", fail_mkdir)
+    assert client.post(ROUTE, json={"run_id": "42"}, headers=HEADERS).status_code == 503
