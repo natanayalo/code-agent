@@ -7,10 +7,12 @@ import os
 from pathlib import Path
 from typing import Annotated, Literal
 
+import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, StringConstraints
 
 from apps.api.dependencies import get_api_auth_config, require_any_valid_auth
+from apps.api.seenemall_releases import SeenemAllRelease, fetch_seenemall_releases
 
 logger = logging.getLogger(__name__)
 router = APIRouter(
@@ -35,6 +37,12 @@ class ReleaseStatus(ReleaseRequest):
     """Public status marker written by the separate host process."""
 
     state: ReleaseState
+
+
+class DashboardRelease(SeenemAllRelease):
+    """GitHub release details combined with the host's last recorded result."""
+
+    deployment: ReleaseState | None
 
 
 def _queue_directory(request: Request) -> Path:
@@ -71,6 +79,28 @@ def _release_status(directory: Path, run_id: RunId) -> ReleaseStatus:
         if _queue_entry(directory, run_id, f".{marker}").is_file():
             return ReleaseStatus(run_id=run_id, state=marker)
     return ReleaseStatus(run_id=run_id, state="queued")
+
+
+@router.get("")
+def list_releases(request: Request) -> list[DashboardRelease]:
+    """Let the dashboard select a release without asking the operator for a run ID."""
+    directory = _queue_directory(request)
+    try:
+        releases = fetch_seenemall_releases()
+    except (httpx.HTTPError, RuntimeError, ValueError, AttributeError, TypeError) as exc:
+        logger.warning(
+            "Could not read SeenemAll release status from GitHub (%s)", type(exc).__name__
+        )
+        raise HTTPException(status_code=502, detail="Could not load SeenemAll releases.") from exc
+    return [
+        DashboardRelease(
+            **release.model_dump(),
+            deployment=_release_status(directory, release.run_id).state
+            if _queue_entry(directory, release.run_id).is_dir()
+            else None,
+        )
+        for release in releases
+    ]
 
 
 @router.post("", status_code=202)

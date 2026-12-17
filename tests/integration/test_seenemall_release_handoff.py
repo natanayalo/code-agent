@@ -5,6 +5,8 @@ from fastapi.testclient import TestClient
 
 from apps.api.auth import API_SHARED_SECRET_HEADER, ApiAuthConfig
 from apps.api.main import create_app
+from apps.api.routes import seenemall_release
+from apps.api.seenemall_releases import SeenemAllRelease
 
 ROUTE = "/system/deployments/seenemall"
 SECRET = "a" * 32
@@ -93,3 +95,34 @@ def test_queue_disk_failure_fails_closed(client, tmp_path, monkeypatch):
 
     monkeypatch.setattr(type(tmp_path), "mkdir", fail_mkdir)
     assert client.post(ROUTE, json={"run_id": "42"}, headers=HEADERS).status_code == 503
+
+
+def test_list_combines_github_release_metadata_and_local_outcome(client, tmp_path, monkeypatch):
+    release = SeenemAllRelease.model_validate(
+        {
+            "run_id": "42",
+            "commit": "a" * 40,
+            "created_at": "2026-12-17T07:00:00Z",
+            "stage": "ready",
+        }
+    )
+    monkeypatch.setattr(seenemall_release, "fetch_seenemall_releases", lambda: [release])
+    assert client.get(ROUTE).status_code == 401
+    assert client.get(ROUTE, headers=HEADERS).json() == [
+        {**release.model_dump(mode="json"), "deployment": None}
+    ]
+    (tmp_path / "42").mkdir()
+    (tmp_path / "42.already_current").touch()
+    assert client.get(ROUTE, headers=HEADERS).json() == [
+        {**release.model_dump(mode="json"), "deployment": "already_current"}
+    ]
+
+
+def test_list_hides_github_errors(client, monkeypatch):
+    def fail():
+        raise RuntimeError("private backend details")
+
+    monkeypatch.setattr(seenemall_release, "fetch_seenemall_releases", fail)
+    response = client.get(ROUTE, headers=HEADERS)
+    assert response.status_code == 502
+    assert response.json() == {"detail": "Could not load SeenemAll releases."}
