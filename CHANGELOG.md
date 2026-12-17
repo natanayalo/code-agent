@@ -7,6 +7,8 @@ completed-task ledger; keep completed work here instead.
 
 ### Added
 
+- Feat: merge and deploy approved SeenemAll PRs from the dashboard ([#542](https://github.com/natanayalo/code-agent/pull/542))
+
 - Feat: default to Codex and consolidate repository settings ([#541](https://github.com/natanayalo/code-agent/pull/541))
 
 - Feat: manage SeenemAll deployments from the dashboard ([#539](https://github.com/natanayalo/code-agent/pull/539))
