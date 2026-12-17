@@ -7,9 +7,10 @@ import pytest
 
 from apps.api.progress import create_outbound_http_clients
 from apps.api.task_service_factory import build_task_service_from_env
+from orchestrator.brain import UnifiedOrchestratorSuggestion
 from orchestrator.graph import build_generate_task_spec_and_route_node
 from orchestrator.state import OrchestratorState
-from workers.base import WorkerRequest, WorkerResult
+from workers.base import WorkerProfile, WorkerRequest, WorkerResult
 from workers.codex_cli_worker import CodexCliWorker
 
 
@@ -68,3 +69,69 @@ async def test_managed_planner_model_is_scoped_to_planning(
     finally:
         await clients.telegram.aclose()
         await clients.webhook.aclose()
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("available", "override", "worker", "reason"),
+    [
+        ({"codex", "antigravity"}, None, "codex", "configured_primary_worker"),
+        ({"antigravity"}, None, "codex", "runtime_unavailable"),
+        ({"codex", "antigravity"}, "antigravity", "antigravity", "manual_override"),
+    ],
+)
+async def test_configured_primary_worker_respects_overrides_and_keeps_planning(
+    available, override, worker, reason
+) -> None:
+    suggestion = UnifiedOrchestratorSuggestion(
+        suggested_worker="antigravity", assumptions=["The fixtures describe the current behavior."]
+    )
+    brain = AsyncMock()
+    brain.suggest_task_spec_and_route.return_value = suggestion
+    state = OrchestratorState(
+        task={
+            "task_text": "Scout the repository for small improvements.",
+            "constraints": {"task_type": "scout", "read_only": True},
+            "worker_override": override,
+        }
+    )
+    node = build_generate_task_spec_and_route_node(
+        frozenset(available), orchestrator_brain=brain, primary_worker="codex"
+    )
+
+    result = await node(state)
+
+    assert result["route"]["chosen_worker"] == worker
+    assert result["route"]["route_reason"] == reason
+    if override is None:
+        brain.suggest_task_spec_and_route.assert_awaited_once()
+        assert suggestion.assumptions[0] in result["task_spec"]["assumptions"]
+    else:
+        brain.suggest_task_spec_and_route.assert_not_awaited()
+
+
+@pytest.mark.anyio
+async def test_manual_scout_uses_read_only_codex_profile() -> None:
+    profiles = {
+        name: WorkerProfile(
+            name=name,
+            worker_type="codex",
+            runtime_mode="native_agent",
+            capability_tags=["execution"],
+            mutation_policy=mutation_policy,
+        )
+        for name, mutation_policy in {
+            "codex-write": "patch_allowed",
+            "codex-read-only": "read_only",
+        }.items()
+    }
+    node = build_generate_task_spec_and_route_node(
+        frozenset({"codex"}), available_profiles=profiles, primary_worker="codex"
+    )
+    state = OrchestratorState(
+        task={"task_text": "Scout the repo", "constraints": {"task_type": "scout"}}
+    )
+
+    result = await node(state)
+
+    assert result["route"]["chosen_profile"] == "codex-read-only"

@@ -11,6 +11,7 @@ from workers import WorkerResult
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("legacy_config", [False, True])
 @pytest.mark.parametrize(
     ("repo_url", "extra_file", "expected_setup"),
     [
@@ -31,8 +32,18 @@ async def test_init_environment_uses_requirements_for_configured_repository(
     repo_url: str,
     extra_file: str | None,
     expected_setup: str | None,
+    legacy_config: bool,
 ) -> None:
-    monkeypatch.setenv("CODE_AGENT_PIP_REQUIREMENTS_REPOS", " other/repo, NatanAyalo/SeenemAll ")
+    if legacy_config:
+        monkeypatch.setenv(
+            "CODE_AGENT_PIP_REQUIREMENTS_REPOS", " other/repo, NatanAyalo/SeenemAll "
+        )
+    else:
+        monkeypatch.setenv(
+            "CODE_AGENT_REPOSITORY_CONFIG",
+            '{"repos":{"seenemall":{"url":"https://github.com/natanayalo/SeenemAll.git",'
+            '"pip_requirements":true}}}',
+        )
     (tmp_path / "requirements.txt").write_text("pinned runtime requirements")
     if extra_file:
         (tmp_path / extra_file).touch()

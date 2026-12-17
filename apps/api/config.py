@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 
 from apps.runtime import coerce_non_negative_int_env, coerce_positive_int_env, is_enabled
 from orchestrator.github_repo import github_repo_spec_from_url
+from orchestrator.repository_config import load_repository_config
 from sandbox.container import DEFAULT_SANDBOX_IMAGE
 from sandbox.workspace import default_workspace_root
 
@@ -107,6 +108,9 @@ class SystemConfig:
         scout_allowed_repos = _parse_repo_map(scout_allowed_repos_str)
         for key, url in scout_allowed_repos.items():
             allowed_repos.setdefault(key, url)
+        for key, registration in load_repository_config(environ).repos.items():
+            if allowed_repos.setdefault(key, registration.url) != registration.url:
+                raise ValueError(f"Conflicting repository URLs configured for key {key!r}")
 
         return cls(
             default_image=image,

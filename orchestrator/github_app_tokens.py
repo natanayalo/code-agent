@@ -16,6 +16,8 @@ from urllib.request import Request, urlopen
 
 import jwt
 
+from orchestrator.repository_config import load_repository_config
+
 logger = logging.getLogger(__name__)
 
 
@@ -56,6 +58,9 @@ def load_github_app_config(
             mappings[key.lower()] = installation_id.strip()
         elif separator and key:
             mappings[key.lower()] = installation_id.strip()
+    for repo, installation_id in load_repository_config(values).github_app_installations().items():
+        if mappings.setdefault(repo, installation_id) != installation_id:
+            raise ValueError(f"Conflicting GitHub App installations configured for {repo!r}")
     return GitHubAppConfig(
         app_id=app_id,
         private_key_pem=private_key,

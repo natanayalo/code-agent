@@ -5,6 +5,7 @@ from datetime import UTC, datetime, timedelta
 from unittest.mock import MagicMock
 
 import jwt
+import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 
@@ -141,8 +142,23 @@ def test_credential_resolver_precedence_and_environment_opt_out(monkeypatch) -> 
     assert resolve_repository_github_token(**args) == "static-token"
 
 
-def test_required_app_repository_fails_closed_for_all_legacy_credentials(monkeypatch) -> None:
-    monkeypatch.setenv("CODE_AGENT_GITHUB_APP_REQUIRED_REPOS", " owner/other, Owner/SeenemAll ")
+@pytest.mark.parametrize("legacy_config", [False, True])
+def test_required_app_repository_fails_closed_for_all_legacy_credentials(
+    monkeypatch, legacy_config
+) -> None:
+    if legacy_config:
+        monkeypatch.setenv("CODE_AGENT_GITHUB_APP_REQUIRED_REPOS", " owner/other, Owner/SeenemAll ")
+    else:
+        monkeypatch.setenv(
+            "CODE_AGENT_REPOSITORY_CONFIG",
+            '{"repos":{"seenemall":{"url":"https://github.com/owner/SeenemAll.git",'
+            '"github_app_installation_id":"1234"}}}',
+        )
+        monkeypatch.setenv("CODE_AGENT_GITHUB_APP_ID", "123")
+        monkeypatch.setenv("CODE_AGENT_GITHUB_APP_PRIVATE_KEY", "test-key")
+        config = load_github_app_config()
+        assert config is not None
+        assert resolve_installation_id(config, "Owner/SeenemAll") == "1234"
     monkeypatch.setenv("GH_TOKEN", "legacy-token")
     mint = MagicMock(return_value="seenemall-app-token")
     monkeypatch.setattr(

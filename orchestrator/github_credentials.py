@@ -8,6 +8,7 @@ from collections.abc import Iterable, Mapping
 from typing import TYPE_CHECKING, Any
 
 from orchestrator.github_app_tokens import resolve_github_app_installation_token
+from orchestrator.repository_config import load_repository_config
 from sandbox import secrets as sandbox_secrets
 from sandbox.secrets import (
     EphemeralSecretRecord,
@@ -23,9 +24,12 @@ logger = logging.getLogger(__name__)
 
 def github_app_required(repo_spec: str | None) -> bool:
     """Return whether this repository accepts only a GitHub App credential."""
+    if repo_spec is None:
+        return False
+    repo = repo_spec.strip().lower()
     required = os.environ.get("CODE_AGENT_GITHUB_APP_REQUIRED_REPOS", "")
-    return repo_spec is not None and repo_spec.strip().lower() in {
-        repo.strip().lower() for repo in required.split(",") if repo.strip()
+    return repo in load_repository_config().github_app_installations() or repo in {
+        item.strip().lower() for item in required.split(",") if item.strip()
     }
 
 

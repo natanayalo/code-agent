@@ -100,6 +100,7 @@ from orchestrator.nodes.verification import build_verify_result_node
 from orchestrator.post_terminal_quality import post_terminal_quality_evaluation_spec_errors
 from orchestrator.provider_diagnostics import ProviderDiagnosticsService
 from orchestrator.read_only_evidence import has_clean_trusted_workspace
+from orchestrator.repository_config import load_repository_config
 from orchestrator.state import (
     DecomposedTaskPlan,
     NodeOutcome,
@@ -848,9 +849,7 @@ class TaskExecutionActivities:
         # Build reusable node instances
         available_workers_dict = _available_workers(self.service.worker)
         available_workers = frozenset(available_workers_dict.keys())
-        active_profiles = (
-            self.service.worker_profiles if self.service.enable_worker_profiles else None
-        )
+        active_profiles = service.worker_profiles if service.enable_worker_profiles else None
         shell_worker = getattr(
             self.service.worker,
             "get_shell_worker",
@@ -866,6 +865,7 @@ class TaskExecutionActivities:
             available_workers=available_workers,
             available_profiles=active_profiles,
             orchestrator_brain=self.service.orchestrator_brain,
+            primary_worker=load_repository_config().primary_worker,
         )
         self.load_memory_node = (
             build_load_memory_node(self.service.session_factory)
