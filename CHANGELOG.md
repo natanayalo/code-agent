@@ -7,6 +7,8 @@ completed-task ledger; keep completed work here instead.
 
 ### Added
 
+- Feat: manage SeenemAll deployments from the dashboard ([#539](https://github.com/natanayalo/code-agent/pull/539))
+
 - Feat: hand off approved SeenemAll releases to the local host ([#538](https://github.com/natanayalo/code-agent/pull/538))
 
 - Feat(bridge): add interactive coding defaults, replay, and proposal MCP tools ([#532](https://github.com/natanayalo/code-agent/pull/532))
