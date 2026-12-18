@@ -28,6 +28,7 @@ from workers.antigravity_cli_worker_native import (
     is_antigravity_native_adapter,
 )
 from workers.antigravity_event_normalizer import AntigravityStreamNormalizer
+from workers.antigravity_usage import AntigravityUsageObserver
 from workers.base import (
     ArtifactReference,
     FailureKind,
@@ -53,6 +54,7 @@ from workers.post_run_lint import apply_native_post_run_lint, post_run_lint_work
 from workers.prompt import build_effective_system_prompt
 from workers.prompt_memory import native_memory_delivery_receipt
 from workers.review import ReviewResult
+from workers.usage_common import build_fallback_attempt_usage, enrich_attempt_usages_duration
 
 logger = logging.getLogger(__name__)
 
@@ -754,13 +756,25 @@ class GeminiCliWorkerNativeMixin:
                 budget_usage={
                     "runtime_mode": runtime_mode.value,
                     "native_agent": provider_metadata,
+                    "attempt_usages": [
+                        build_fallback_attempt_usage(
+                            request,
+                            worker_type="antigravity",
+                            model=provider_metadata.get("model"),
+                            reasoning_effort=provider_metadata.get("reasoning_effort"),
+                            termination_reason="incomplete_delivery",
+                            exit_code=None,
+                        )
+                    ],
                 },
                 artifacts=_workspace_artifacts(workspace),
                 next_action_hint="inspect_worker_configuration",
                 model_execution=provider_metadata.get("model_execution"),
             )
         run_request = replace(run_request, cancel_requested=cancel_token)
-        native_result = run_native_agent(run_request)
+        native_result, attempt_usages = self._run_native_with_usage(
+            request, run_request, provider_metadata
+        )
         post_run_lint_format = apply_native_post_run_lint(
             sandbox_adapter=getattr(self, "sandbox_adapter", None),
             request=request,
@@ -770,7 +784,6 @@ class GeminiCliWorkerNativeMixin:
             timeout_seconds=runtime_settings.command_timeout_seconds,
             cancel_token=cancel_token,
         )
-
         return self._build_worker_result_from_native_run(
             workspace,
             native_result,
@@ -778,6 +791,29 @@ class GeminiCliWorkerNativeMixin:
             cancel_token,
             provider_metadata,
             post_run_lint_format=post_run_lint_format,
+            attempt_usages=attempt_usages,
+        )
+
+    def _run_native_with_usage(
+        self,
+        request: WorkerRequest,
+        run_request: NativeAgentRunRequest,
+        provider_metadata: dict[str, Any],
+    ) -> tuple[NativeAgentRunResult, list[dict[str, Any]]]:
+        usage_observer = AntigravityUsageObserver(
+            request,
+            model=provider_metadata.get("model"),
+            reasoning_effort=provider_metadata.get("reasoning_effort"),
+        )
+        native_result = run_native_agent(
+            replace(run_request, observe_stdout=usage_observer.observe_stdout)
+        )
+        if not usage_observer.attempts:
+            usage_observer.observe(
+                native_result.stdout, native_result.termination_reason, native_result.exit_code
+            )
+        return native_result, enrich_attempt_usages_duration(
+            usage_observer.attempts, native_result.duration_seconds
         )
 
     def _build_worker_result_from_native_run(
@@ -788,12 +824,14 @@ class GeminiCliWorkerNativeMixin:
         cancel_token: Callable[[], bool] | None,
         provider_metadata: dict[str, Any] | None = None,
         post_run_lint_format: dict[str, Any] | None = None,
+        attempt_usages: list[dict[str, Any]] | None = None,
     ) -> WorkerResult:
         summary = build_failure_summary(
             summary=format_native_run_summary(native_result),
             final_message=native_result.final_message,
         )
         failure_kind = self._native_failure_kind(native_result)
+        resolved_attempts = attempt_usages or []
         result = WorkerResult(
             status=native_result.status,
             summary=summary,
@@ -808,6 +846,7 @@ class GeminiCliWorkerNativeMixin:
                     "sandbox_enabled": getattr(self, "native_sandbox_enabled", True),
                     **(provider_metadata or {}),
                 },
+                "attempt_usages": resolved_attempts,
                 **(
                     {"post_run_lint_format": post_run_lint_format}
                     if post_run_lint_format is not None
@@ -836,6 +875,8 @@ class GeminiCliWorkerNativeMixin:
             result.status = "error"
             result.summary = "Gemini native-agent run was cancelled by the orchestrator timeout."
             result.failure_kind = "timeout"
+            for entry in resolved_attempts:
+                entry["termination_reason"] = "timeout"
             result.next_action_hint = "inspect_workspace_artifacts"
 
         set_span_status_from_outcome(result.status, result.summary)

@@ -350,12 +350,12 @@ class BootstrapCandidateResult(StrictModel):
                 raise ValueError(f"Invalid rank key in rank_counts: {k}")
             if v < 0:
                 raise ValueError(f"Invalid rank count in rank_counts for rank {k}: {v}")
-        for k, v in self.rank_probabilities.items():
+        for k, probability in self.rank_probabilities.items():
             if not SAFE_RANK_KEY_PATTERN.match(k):
                 raise ValueError(f"Invalid rank key in rank_probabilities: {k}")
-            if not (0.0 <= v <= 1.0):
+            if not (0.0 <= probability <= 1.0):
                 raise ValueError(
-                    f"Invalid rank probability in rank_probabilities for rank {k}: {v}"
+                    f"Invalid rank probability in rank_probabilities for rank {k}: {probability}"
                 )
         return self
 

@@ -125,6 +125,11 @@ from orchestrator.temporal.node_wave import (
     deterministic_wave_id,
 )
 from orchestrator.temporal.queues import execution_task_queue_for_profile
+from orchestrator.worker_usage_persistence import (
+    extract_attempt_usages,
+    merge_attempt_usages,
+    persist_state_attempt_usages,
+)
 from privacy.completion import (
     CompletionDetails,
     build_completion_details,
@@ -669,6 +674,14 @@ def _finalize_worker_activity_state(
     repair_execution: bool,
 ) -> tuple[OrchestratorState, bool]:
     state = OrchestratorState.model_validate(state_dict)
+    if state.result is not None:
+        extracted = extract_attempt_usages(
+            state.result.budget_usage,
+            default_task_id=state.task.task_id,
+            default_worker_type=state.dispatch.worker_type,
+        )
+        if extracted:
+            state.attempt_usages = merge_attempt_usages(state.attempt_usages, extracted)
     constraints = state.task.constraints if isinstance(state.task.constraints, dict) else {}
     constraints = dict(constraints)
     constraints.pop("permission_escalation_retry", None)
@@ -1136,6 +1149,7 @@ class TaskExecutionActivities:
         )
 
         with session_scope(self.service.session_factory) as session:
+            persist_state_attempt_usages(session, task_id=task_id, state=state, worker_run_id=None)
             task_repo = TaskRepository(session)
             interaction_repo = HumanInteractionRepository(session)
             plan_repo = ExecutionPlanRepository(session)

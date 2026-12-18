@@ -14,6 +14,12 @@ from db.models import (
     User,
     WorkerRun,
 )
+from db.worker_reliability_models import (
+    BenchmarkPairOutcome,
+    WorkerAttemptUsage,
+    WorkerReliabilityReview,
+    WorkerReliabilitySnapshot,
+)
 
 __all__ = [
     "Artifact",
@@ -27,5 +33,9 @@ __all__ = [
     "Task",
     "TemporalTaskState",
     "User",
+    "WorkerAttemptUsage",
+    "WorkerReliabilityReview",
+    "WorkerReliabilitySnapshot",
+    "BenchmarkPairOutcome",
     "WorkerRun",
 ]

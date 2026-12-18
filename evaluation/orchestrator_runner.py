@@ -201,14 +201,18 @@ def _extract_interaction_metrics(state: OrchestratorState) -> tuple[int, int]:
 def _extract_stage_latency(state: OrchestratorState) -> tuple[tuple[tuple[str, float], ...], bool]:
     stage_latency: dict[str, float] = {}
     timestamped_events = sorted(
-        [event for event in (state.timeline_events or []) if event.created_at is not None],
-        key=lambda event: event.created_at,
+        (
+            (event.created_at, event.event_type)
+            for event in (state.timeline_events or [])
+            if event.created_at is not None
+        ),
+        key=lambda event: event[0],
     )
-    for i in range(1, len(timestamped_events)):
-        prev = timestamped_events[i - 1]
-        curr = timestamped_events[i]
-        elapsed = max(0.0, (curr.created_at - prev.created_at).total_seconds())
-        stage = curr.event_type or "unknown"
+    for (previous_at, _), (current_at, event_type) in zip(
+        timestamped_events, timestamped_events[1:], strict=False
+    ):
+        elapsed = max(0.0, (current_at - previous_at).total_seconds())
+        stage = event_type or "unknown"
         stage_latency[stage] = stage_latency.get(stage, 0.0) + elapsed
     return tuple(sorted(stage_latency.items())), bool(stage_latency)
 

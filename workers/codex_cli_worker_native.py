@@ -63,6 +63,7 @@ from workers.post_run_lint import apply_native_post_run_lint, post_run_lint_work
 from workers.prompt import build_effective_system_prompt
 from workers.prompt_memory import native_memory_delivery_receipt
 from workers.review import ReviewResult
+from workers.usage_common import build_fallback_attempt_usage, enrich_attempt_usages_duration
 
 logger = logging.getLogger(__name__)
 
@@ -705,12 +706,52 @@ class CodexCliWorkerNativeMixin:
                 status="error",
                 summary="Accepted memory was not delivered to the native worker prompt.",
                 failure_kind="incomplete_delivery",
-                budget_usage={"runtime_mode": runtime_mode.value, "native_agent": sandbox_metadata},
+                budget_usage={
+                    "runtime_mode": runtime_mode.value,
+                    "native_agent": sandbox_metadata,
+                    "attempt_usages": [
+                        build_fallback_attempt_usage(
+                            request,
+                            worker_type="codex",
+                            model=sandbox_metadata.get("model"),
+                            reasoning_effort=sandbox_metadata.get("reasoning_effort"),
+                            termination_reason="workspace_error",
+                            exit_code=None,
+                        )
+                    ],
+                },
                 artifacts=_workspace_artifacts(workspace),
                 next_action_hint="inspect_worker_configuration",
                 model_execution=sandbox_metadata.get("model_execution"),
             )
         run_request = replace(run_request, cancel_requested=cancel_token)
+        native_result, attempt_usages = self._run_native_with_usage(
+            request, run_request, sandbox_metadata
+        )
+        post_run_lint_format = self._apply_native_post_run_lint(
+            request=request,
+            workspace=workspace,
+            run_request=run_request,
+            native_result=native_result,
+            timeout_seconds=runtime_settings.command_timeout_seconds,
+            cancel_token=cancel_token,
+        )
+        return self._finish_native_execution(
+            native_result,
+            sandbox_metadata,
+            runtime_mode,
+            workspace,
+            post_run_lint_format,
+            attempt_usages,
+            cancel_token,
+        )
+
+    def _run_native_with_usage(
+        self,
+        request: WorkerRequest,
+        run_request: NativeAgentRunRequest,
+        sandbox_metadata: dict[str, Any],
+    ) -> tuple[NativeAgentRunResult, list[dict[str, Any]]]:
         usage = None
         if run_request.context and run_request.context.managed_codex_home is not None:
             usage = CodexUsageObserver(
@@ -723,27 +764,50 @@ class CodexCliWorkerNativeMixin:
         native_result = run_native_agent(run_request)
         if usage is not None and usage.attempts:
             sandbox_metadata["usage_attempts"] = usage.attempts
-        post_run_lint_format = self._apply_native_post_run_lint(
-            request=request,
-            workspace=workspace,
-            run_request=run_request,
-            native_result=native_result,
-            timeout_seconds=runtime_settings.command_timeout_seconds,
-            cancel_token=cancel_token,
-        )
+            attempt_usages = enrich_attempt_usages_duration(
+                usage.attempts, native_result.duration_seconds
+            )
+        else:
+            attempt_usages = [
+                build_fallback_attempt_usage(
+                    request,
+                    worker_type="codex",
+                    model=sandbox_metadata.get("model"),
+                    reasoning_effort=sandbox_metadata.get("reasoning_effort"),
+                    termination_reason=native_result.termination_reason,
+                    exit_code=native_result.exit_code,
+                    duration_seconds=native_result.duration_seconds,
+                    invocation_id=usage.invocation_id if usage is not None else None,
+                )
+            ]
+        return native_result, attempt_usages
 
+    def _finish_native_execution(
+        self,
+        native_result: NativeAgentRunResult,
+        sandbox_metadata: dict[str, Any],
+        runtime_mode: WorkerRuntimeMode,
+        workspace: WorkspaceHandle,
+        post_run_lint_format: dict[str, Any] | None,
+        attempt_usages: list[dict[str, Any]],
+        cancel_token: Callable[[], bool] | None,
+    ) -> WorkerResult:
         result = self._build_native_agent_worker_result(
             native_result=native_result,
             sandbox_metadata=sandbox_metadata,
             runtime_mode=runtime_mode,
             workspace=workspace,
             post_run_lint_format=post_run_lint_format,
+            attempt_usages=attempt_usages,
         )
         if cancel_token and cancel_token():
             result.status = "error"
             result.summary = "Codex native-agent run was cancelled by the orchestrator timeout."
             result.failure_kind = "timeout"
             result.next_action_hint = "inspect_workspace_artifacts"
+            if result.budget_usage and isinstance(result.budget_usage.get("attempt_usages"), list):
+                for entry in result.budget_usage["attempt_usages"]:
+                    entry["termination_reason"] = "timeout"
 
         set_span_status_from_outcome(result.status, result.summary)
         return result
@@ -776,6 +840,7 @@ class CodexCliWorkerNativeMixin:
         runtime_mode: WorkerRuntimeMode,
         workspace: WorkspaceHandle,
         post_run_lint_format: dict[str, Any] | None = None,
+        attempt_usages: list[dict[str, Any]] | None = None,
     ) -> WorkerResult:
         summary = build_failure_summary(
             summary=format_native_run_summary(native_result),
@@ -802,6 +867,7 @@ class CodexCliWorkerNativeMixin:
                     "event_capture_enabled": self.native_event_capture_enabled,  # type: ignore[attr-defined]
                     **sandbox_metadata,
                 },
+                "attempt_usages": attempt_usages or [],
                 **(
                     {"post_run_lint_format": post_run_lint_format}
                     if post_run_lint_format is not None

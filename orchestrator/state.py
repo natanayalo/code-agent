@@ -480,6 +480,7 @@ class OrchestratorState(OrchestratorModel):
     timeline_persisted_count: int = 0
     repair_handoff_requested: bool = False
     completion_loop: CompletionLoopState = Field(default_factory=CompletionLoopState)
+    attempt_usages: list[dict[str, Any]] = Field(default_factory=list)
     errors: list[str] = Field(default_factory=list)
     attempt_count: int = Field(default=0, ge=0)
     session_state_update: SessionStateUpdate | None = None

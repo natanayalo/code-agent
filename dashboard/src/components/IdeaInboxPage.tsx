@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { Link } from 'react-router-dom';
 import {
   CheckCircle,
   ChevronDown,
@@ -21,12 +22,13 @@ import {
 } from '../types/proposal';
 import { DashboardLayout } from './layout/DashboardLayout';
 
-type ProposalFilter = 'all' | ProposalType.SCOUT | ProposalType.REFLECTION;
+type ProposalFilter = 'all' | ProposalType;
 
 const PROPOSAL_FILTERS: Array<{ label: string; value: ProposalFilter }> = [
   { label: 'All', value: 'all' },
   { label: 'Ideas', value: ProposalType.SCOUT },
   { label: 'Improvements', value: ProposalType.REFLECTION },
+  { label: 'Reliability', value: ProposalType.WORKER_RELIABILITY },
 ];
 
 const SCORE_METRIC_LABELS = new Set(['Value', 'Effort', 'Risk', 'HITL']);
@@ -64,6 +66,7 @@ function getProposalTypeLabel(filter: ProposalFilter): string {
   if (filter === ProposalType.REFLECTION) {
     return 'improvements';
   }
+  if (filter === ProposalType.WORKER_RELIABILITY) return 'reliability recommendations';
   return 'proposals';
 }
 
@@ -128,6 +131,7 @@ function resolveProposalRepo(proposal: ProposalSnapshot): { label: string; raw: 
 }
 
 function getProposalType(proposal: ProposalSnapshot): ProposalType {
+  if (proposal.proposal_type === ProposalType.WORKER_RELIABILITY) return ProposalType.WORKER_RELIABILITY;
   return proposal.proposal_type === ProposalType.REFLECTION
     ? ProposalType.REFLECTION
     : ProposalType.SCOUT;
@@ -290,6 +294,9 @@ function ProposalSummary({
 
 function ProposalTypeBadge({ proposal }: { proposal: ProposalSnapshot }) {
   const proposalType = getProposalType(proposal);
+  if (proposalType === ProposalType.WORKER_RELIABILITY) {
+    return <span className="proposal-type-badge">Reliability</span>;
+  }
   if (proposalType === ProposalType.REFLECTION) {
     return (
       <span className="proposal-type-badge proposal-type-reflection">
@@ -303,6 +310,25 @@ function ProposalTypeBadge({ proposal }: { proposal: ProposalSnapshot }) {
       <Lightbulb size={14} />
       Scout idea
     </span>
+  );
+}
+
+function ReliabilityProposalDetails({ proposal }: { proposal: ProposalSnapshot }) {
+  const metadata = proposal.metadata_payload;
+  const recommendation = asRecord(metadata.recommendation);
+  const limitations = Array.isArray(recommendation?.limitations)
+    ? recommendation.limitations.filter((value): value is string => typeof value === 'string')
+    : [];
+  return (
+    <div className="proposal-reflection-details">
+      {limitations.length > 0 && <ul>{limitations.map((value, index) => <li key={index}>{value}</li>)}</ul>}
+      {typeof metadata.snapshot_id === 'string' && (
+        <Link to={`/metrics?reliability_snapshot=${encodeURIComponent(metadata.snapshot_id)}`}>
+          View pinned reliability snapshot
+        </Link>
+      )}
+      <p>Acceptance records your decision for this snapshot.</p>
+    </div>
   );
 }
 
@@ -514,7 +540,7 @@ function ProposalCard({
   const targetRepo = resolveProposalRepo(proposal);
   const acceptLabel = proposalType === ProposalType.REFLECTION
     ? 'Approve Improvement'
-    : 'Accept Idea';
+    : proposalType === ProposalType.WORKER_RELIABILITY ? 'Record acceptance' : 'Accept Idea';
 
   const hasScoutDetails = Boolean(
     scoutDisplay &&
@@ -561,6 +587,8 @@ function ProposalCard({
         />
         {proposalType === ProposalType.REFLECTION ? (
           <ReflectionProposalDetails proposal={proposal} />
+        ) : proposalType === ProposalType.WORKER_RELIABILITY ? (
+          <ReliabilityProposalDetails proposal={proposal} />
         ) : scoutDisplay ? (
           <ScoutProposalPreview proposal={proposal} scoutDisplay={scoutDisplay} />
         ) : null}
@@ -633,7 +661,7 @@ export function IdeaInboxPage() {
         acc[getProposalType(proposal)] += 1;
         return acc;
       },
-      { all: 0, [ProposalType.SCOUT]: 0, [ProposalType.REFLECTION]: 0 },
+      { all: 0, [ProposalType.SCOUT]: 0, [ProposalType.REFLECTION]: 0, [ProposalType.WORKER_RELIABILITY]: 0 },
     );
   }, [proposals]);
 
@@ -649,9 +677,11 @@ export function IdeaInboxPage() {
     onMutate: () => {
       setActionError(null);
     },
-    onSuccess: () => {
+    onSuccess: (result) => {
       queryClient.invalidateQueries({ queryKey: ['proposals'] });
-      queryClient.invalidateQueries({ queryKey: ['tasks'] });
+      if (result && !('proposal_id' in result)) {
+        queryClient.invalidateQueries({ queryKey: ['tasks'] });
+      }
       setActionError(null);
     },
     onError: (err) => {
@@ -695,7 +725,7 @@ export function IdeaInboxPage() {
             <h2>Review Queue</h2>
           </div>
           <p className="header-description">
-            Scout ideas and structural improvements waiting for operator review.
+            Scout ideas, structural improvements, and reliability recommendations waiting for review.
           </p>
         </header>
 
@@ -735,7 +765,7 @@ export function IdeaInboxPage() {
             <div className="empty-state">
               <Lightbulb size={48} className="empty-icon" />
               <h3>No pending {getProposalTypeLabel(activeFilter)}</h3>
-              <p>New review items appear here when generated by Scout or reflection runs.</p>
+              <p>New items appear when they are ready for operator review.</p>
             </div>
           ) : (
             <div className="card-grid proposals-grid">

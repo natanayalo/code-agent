@@ -31,6 +31,13 @@ file_exceptions:
   tests/unit/test_provider_diagnostics.py: Comprehensive diagnostic unit coverage for provider_diagnostics.py and provider_diagnostics_credentials.py; narrow branch-targeting tests across two tightly coupled modules cannot be split without duplicating shared fixtures.
   orchestrator/provider_diagnostics.py: Provider pre-dispatch diagnostics keeps trusted execution-context resolution, prerequisite probes, and report assembly together as one auditable boundary.
 function_exceptions:
+  orchestrator/nodes/verification.py:
+    build_verify_result_node: Keeps verification short-circuits, stage results, and attempt telemetry together in the workflow update.
+  tests/unit/test_worker_attempt_usage.py:
+    test_codex_and_antigravity_emit_attempt_usages_on_success_and_failure: Exercises both native workers with the same workspace and cross-provider accounting assertions.
+    test_attempt_usages_persisted_across_failed_repair_verification_and_review: Drives four stages through one production persistence path and checks the combined ledger.
+  tests/unit/test_worker_reliability_migration.py:
+    test_worker_reliability_migration_upgrade_and_downgrade: Verifies the schema, data constraints, and legacy rows across one full migration round trip.
   tests/unit/test_codex_cli_worker_coverage.py:
     test_codex_native_prepare_request_secret_refs: Mock setup for worker isolation coverage tests.
   tests/unit/test_gemini_cli_worker_coverage.py:
@@ -100,6 +107,7 @@ function_exceptions:
     _execute_native_agent_subprocess: Coordinates Docker-only native execution, retries, timeout, cancellation, and failure projection at one process boundary.
     run_native_agent: Preserves the existing worker-facing result contract while applying artifact and read-only validation.
   workers/gemini_cli_worker_native.py:
+    _execute_native_runtime: Keeps permission, cancellation, memory delivery, and result mapping checks at the native execution boundary.
     _build_native_agent_run_request: Builds provider-specific native invocation, auth, artifact, and permission inputs as one compatibility boundary.
   workers/codex_cli_worker_native.py:
     _prepare_native_agent_run_request: Consolidated generation of provider environment, network isolation, and permissions.

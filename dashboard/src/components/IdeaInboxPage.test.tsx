@@ -57,6 +57,29 @@ describe('IdeaInboxPage', () => {
     vi.restoreAllMocks();
   });
 
+  it('filters reliability recommendations and records acceptance against the pinned snapshot', async () => {
+    const proposal = createProposal({
+      proposal_id: 'reliability-1',
+      proposal_type: ProposalType.WORKER_RELIABILITY,
+      title: 'Adopt the candidate worker profile',
+      metadata_payload: {
+        snapshot_id: 'frozen-1',
+        recommendation: { limitations: ['Cost data is incomplete.'] },
+      },
+    });
+    vi.mocked(api.listProposals).mockResolvedValue([createProposal(), proposal]);
+    vi.mocked(api.acceptProposal).mockResolvedValue({ ...proposal, status: ProposalStatus.ACCEPTED });
+    renderWithProviders(<IdeaInboxPage />);
+    await screen.findByText(proposal.title);
+    fireEvent.click(screen.getByRole('button', { name: 'Show reliability proposals' }));
+    expect(screen.queryByText('Idea 1')).not.toBeInTheDocument();
+    expect(screen.getByText('Cost data is incomplete.')).toBeVisible();
+    expect(screen.getByRole('link', { name: 'View pinned reliability snapshot' }))
+      .toHaveAttribute('href', '/metrics?reliability_snapshot=frozen-1');
+    fireEvent.click(screen.getByRole('button', { name: 'Record acceptance' }));
+    await waitFor(() => expect(api.acceptProposal).toHaveBeenCalledWith(proposal.proposal_id));
+  });
+
   it('renders loading state initially', () => {
     vi.mocked(api.listProposals).mockReturnValue(new Promise(() => {}));
     renderWithProviders(<IdeaInboxPage />);

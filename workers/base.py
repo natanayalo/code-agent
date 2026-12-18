@@ -11,7 +11,7 @@ from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from db.enums import WorkerRuntimeMode
+from db.enums import CanonicalStage, CostUnit, TrafficSource, WorkerRuntimeMode
 from db.enums import coerce_worker_type as _coerce_persisted_worker_type
 from sandbox.secrets import SecretRef
 from workers.review import ReviewResult
@@ -110,7 +110,35 @@ class ModelExecutionMetadata(WorkerModel):
 
 class WorkerUsageContext(WorkerModel):
     task_id: str | None = None
-    stage: Literal["verification", "review"]
+    stage: CanonicalStage = CanonicalStage.OTHER
+
+
+class AttemptUsageRecord(WorkerModel):
+    """Structured telemetry record emitted per worker invocation attempt."""
+
+    attempt_id: str = Field(min_length=1, max_length=128)
+    task_id: str | None = None
+    invocation_id: str | None = None
+    attempt_number: int = Field(default=1, ge=1)
+    worker_type: str = Field(min_length=1, max_length=64)
+    stage: CanonicalStage = CanonicalStage.OTHER
+    traffic_source: TrafficSource = TrafficSource.LIVE
+    model: str | None = None
+    reasoning_effort: str | None = None
+    termination_reason: str | None = None
+    exit_code: int | None = None
+    duration_seconds: float | None = None
+    usage_available: bool = False
+    cost_unit: CostUnit = CostUnit.UNKNOWN
+    pricing_version: str | None = None
+    billed_usd: float | None = None
+    estimated_credits: float | None = None
+    input_tokens: int | None = None
+    cached_input_tokens: int | None = None
+    output_tokens: int | None = None
+    reasoning_output_tokens: int | None = None
+    total_tokens: int | None = None
+    metadata_payload: dict[str, Any] = Field(default_factory=dict)
 
 
 class WorkerRequest(WorkerModel):

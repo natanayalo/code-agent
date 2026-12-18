@@ -518,7 +518,7 @@ def _metric_delta_payload(
     if comparison_metric_delta_field_names != mapped_delta_field_names:
         missing = sorted(comparison_metric_delta_field_names - mapped_delta_field_names)
         extra = sorted(mapped_delta_field_names - comparison_metric_delta_field_names)
-        details: list[str] = []
+        details = []
         if missing:
             details.append(f"missing mappings for {', '.join(missing)}")
         if extra:
@@ -646,7 +646,7 @@ async def evaluate_suite(
         else:
             scored_results = await asyncio.gather(*(_execute_case(case) for case in cases))
     else:
-        scored_results: list[CaseRunResult] = []
+        scored_results = []
         for case in cases:
             scored_results.append(await _execute_case(case))
 

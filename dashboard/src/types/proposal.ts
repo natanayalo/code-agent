@@ -8,6 +8,7 @@ export enum ProposalStatus {
 export enum ProposalType {
   SCOUT = 'scout',
   REFLECTION = 'reflection',
+  WORKER_RELIABILITY = 'worker_reliability',
 }
 
 export type ImprovementMetadataScalar = string | number | boolean;

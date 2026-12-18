@@ -168,6 +168,33 @@ class ProposalType(StrEnum):
 
     SCOUT = "scout"
     REFLECTION = "reflection"
+    WORKER_RELIABILITY = "worker_reliability"
+
+
+class TrafficSource(StrEnum):
+    """Origin classification separating production traffic from isolated benchmarks."""
+
+    LIVE = "live"
+    BENCHMARK = "benchmark"
+
+
+class CostUnit(StrEnum):
+    """Accounting unit for worker usage and benchmark cost comparisons."""
+
+    USD = "usd"
+    STANDARD_CREDITS = "standard_credits"
+    UNKNOWN = "unknown"
+
+
+class CanonicalStage(StrEnum):
+    """Canonical execution stage attribution across worker invocations."""
+
+    SCOUT = "scout"
+    INVESTIGATION = "investigation"
+    CODING = "coding"
+    VERIFICATION = "verification"
+    REVIEW = "review"
+    OTHER = "other"
 
 
 class MemoryProposalCategory(StrEnum):

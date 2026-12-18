@@ -8,7 +8,8 @@ from typing import Any, Literal
 
 from sqlalchemy import update
 
-from db.enums import ProposalStatus
+from db.base import utc_now
+from db.enums import ProposalStatus, ProposalType
 from db.models import Proposal
 from orchestrator.execution_types import (
     DeliveryKey,
@@ -87,15 +88,39 @@ def _build_task_text_for_proposal(proposal: Proposal) -> str:
     return task_text
 
 
+def _record_reliability_decision(
+    self: Any, session: Any, proposal: Proposal
+) -> tuple[Literal["created", "conflict"], ProposalSnapshot | None, str | None]:
+    metadata = dict(proposal.metadata_payload or {})
+    if proposal.status == ProposalStatus.ACCEPTED:
+        return "conflict", self._map_to_snapshot(proposal), None
+    if proposal.status != ProposalStatus.PENDING_REVIEW or not metadata.get("snapshot_id"):
+        return "conflict", None, "A pending recommendation with a pinned snapshot is required."
+    metadata.update(accepted_at=utc_now().isoformat(), decision_mode="record_only")
+    updated = session.scalar(
+        update(Proposal)
+        .where(Proposal.id == proposal.id, Proposal.status == ProposalStatus.PENDING_REVIEW)
+        .values(status=ProposalStatus.ACCEPTED, metadata_payload=metadata)
+        .returning(Proposal)
+        .execution_options(populate_existing=True)
+    )
+    if updated is not None:
+        return "created", self._map_to_snapshot(updated), None
+    session.refresh(proposal)
+    if proposal.status == ProposalStatus.ACCEPTED:
+        return "conflict", self._map_to_snapshot(proposal), None
+    return "conflict", None, "Proposal was modified concurrently."
+
+
 def accept_proposal(
     self: Any, proposal_id: str
 ) -> tuple[
     Literal["created", "conflict", "not_found"],
-    TaskSnapshot | None,
+    TaskSnapshot | ProposalSnapshot | None,
     str | None,
 ]:
     """
-    Accept a proposal. Promotes it to a real task in the primary lane.
+    Record a reliability decision or promote a scout or reflection proposal.
     If the proposal is already accepted, returns the existing task (idempotent).
     Returns (status, task_snapshot, detail).
     """
@@ -105,6 +130,9 @@ def accept_proposal(
             proposal = repo.get_proposal(proposal_id)
         except ValueError:
             return "not_found", None, f"Proposal '{proposal_id}' was not found."
+
+        if proposal.proposal_type == ProposalType.WORKER_RELIABILITY:
+            return _record_reliability_decision(self, session, proposal)
 
         if proposal.status == ProposalStatus.ACCEPTED:
             # Idempotent return

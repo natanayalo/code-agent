@@ -7,7 +7,8 @@ import { formatLabel } from '../utils/formatters';
 import { ExecutionHealthPanel } from './ExecutionHealthPanel';
 import { ReadinessAlertsSection } from './ReadinessAlertsSection';
 import { ScheduleVisibilitySection } from './ScheduleVisibilitySection';
-import { useNavigate } from 'react-router-dom';
+import { WorkerReliabilitySection } from './WorkerReliabilitySection';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 
 const METRICS_REFETCH_INTERVAL_MS = 60000;
 const SUCCESS_RATE_HEALTHY_THRESHOLD = 0.8;
@@ -15,6 +16,7 @@ const RETRY_RATE_HEALTHY_THRESHOLD = 0.1;
 
 export function MetricsPage() {
   const navigate = useNavigate();
+  const [search] = useSearchParams();
   const {
     data: metrics,
     isLoading,
@@ -73,6 +75,7 @@ export function MetricsPage() {
 
       <ReadinessAlertsSection />
       <ScheduleVisibilitySection onOpenTask={(taskId) => navigate('/', { state: { openTaskId: taskId } })} />
+      <WorkerReliabilitySection snapshotId={search.get('reliability_snapshot') ?? undefined} />
 
       {error && !metrics ? (
         <div className="error-container metrics-performance-error">
