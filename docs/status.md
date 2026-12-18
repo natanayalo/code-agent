@@ -136,7 +136,7 @@ M32-5 and M32-6 live verification:
 | Item | Status | Next action |
 | --- | --- | --- |
 | [Security closeout, PR #430](https://github.com/natanayalo/code-agent/pull/430) | Closed and splits merged | PRs #479–#486 superseded PR #430; M32-6 confirmed write activation and Codex auth/worker checks are live. Host isolation (VM or dedicated box) remains required before real household financial data moves onto the host. |
-| [OPS-1: Dependency PR triage](https://github.com/natanayalo/code-agent/issues/455) | Triage complete | [PR #495](https://github.com/natanayalo/code-agent/pull/495) merged. The 2026-12-10 check found zero open runtime advisories and zero open Dependabot PRs. Issue #455 remains open for tracking. Requalify Temporal compatibility before an SDK update. |
+| [OPS-1: Dependency PR triage](https://github.com/natanayalo/code-agent/issues/455) | December refresh complete | The 2026-12-18 batch updated Vite, Vitest, Workbox dependencies, the dashboard lint toolchain, Uvicorn, and PyYAML. See the issue for the final advisory check. Requalify Temporal compatibility before an SDK update. |
 | [OPS-2: Required compatibility check](https://github.com/natanayalo/code-agent/issues/457) | Verified 2026-12-18 | The active ruleset requires `pytest`, which runs the real-server compatibility suite. [Ruleset and bypass details](temporal_compatibility.md#required-merge-check). |
 
 The dependency-triage issue contains the inventory and disposition checklist
