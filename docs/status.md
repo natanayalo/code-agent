@@ -137,7 +137,7 @@ M32-5 and M32-6 live verification:
 | --- | --- | --- |
 | [Security closeout, PR #430](https://github.com/natanayalo/code-agent/pull/430) | Closed and splits merged | PRs #479–#486 superseded PR #430; M32-6 confirmed write activation and Codex auth/worker checks are live. Host isolation (VM or dedicated box) remains required before real household financial data moves onto the host. |
 | [OPS-1: Dependency PR triage](https://github.com/natanayalo/code-agent/issues/455) | Triage complete | [PR #495](https://github.com/natanayalo/code-agent/pull/495) merged. The 2026-12-10 check found zero open runtime advisories and zero open Dependabot PRs. Issue #455 remains open for tracking. Requalify Temporal compatibility before an SDK update. |
-| [OPS-2: Required compatibility check](https://github.com/natanayalo/code-agent/issues/457) | External follow-up | Inspect current branch rules; the workflow alone does not prove enforcement. Obtain explicit approval for any setting change. |
+| [OPS-2: Required compatibility check](https://github.com/natanayalo/code-agent/issues/457) | Verified 2026-12-18 | The active ruleset requires `pytest`, which runs the real-server compatibility suite. [Ruleset and bypass details](temporal_compatibility.md#required-merge-check). |
 
 The dependency-triage issue contains the inventory and disposition checklist
 for future advisory reviews.
@@ -146,8 +146,22 @@ for future advisory reviews.
 
 | Item | Status | Entry and completion conditions |
 | --- | --- | --- |
-| [M29-F1: Longitudinal robustness refresh](https://github.com/natanayalo/code-agent/issues/456) | Evidence-gated | Verify model-aware cohort age/counts, recompute the existing offline reports at a pinned timestamp, and publish sanitized outcomes. Estimates: around 2026-11-02 for earlier waves and 2026-12-08 for gpt-6-luna; dates alone do not establish eligibility. |
+| [M29-F1: Longitudinal robustness refresh](https://github.com/natanayalo/code-agent/issues/456) | Insufficient evidence on 2026-12-18 | The historical 45-day window had zero eligible observations. Repeat the advisory check when both windows have enough comparable evidence to compare profiles. |
 | [M27: Reliability-based autonomy](roadmap.md#m27--reliability-based-autonomy-policy) | Deferred | Requires sufficient repeated evidence and a separately reviewed, reversible policy proposal. A refreshed report does not automatically authorize autonomy. |
+
+The M29-F1 read-only refresh used reporting revision `726c74e8` and observation
+time `2026-12-17T23:43:53Z`. The canonical and robustness reports returned
+`insufficient_data`. Of 91 tasks scanned, 22 matched the current execution
+cohort, all in the recent 45-day window. The other 69 were excluded for identity
+mismatch (55), cancellation (10), unknown identity (2), malformed timeline (1),
+or non-Temporal runtime (1). The operational report included 79 tasks and
+returned `diagnostic_only`. The current evidence leaves M27 deferred.
+
+Reproduce with `python -m scripts.e2e.run_provider_reliability_report` once per
+`--evidence-scope current_execution_cohort` and `--evidence-scope operational`,
+then `python -m scripts.e2e.run_provider_reliability_robustness`. Pass
+`--database-url-env DATABASE_URL --as-of 2026-12-17T23:43:53Z` to each command
+against the same observation data.
 
 ## Evidence and limits
 
