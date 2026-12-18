@@ -178,7 +178,7 @@ function resolveOutcomeSummary(
       : '';
   const specGoal = typeof task.task_spec?.goal === 'string' ? task.task_spec.goal.trim() : '';
 
-  let raw = '';
+  let raw: string;
   if (isFailureOrCancelled && lastError) {
     raw = lastError;
   } else if (task.approval_status === 'pending' && approvalReason) {
