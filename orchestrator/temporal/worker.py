@@ -9,6 +9,7 @@ from typing import Any
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.exc import TimeoutError as SQLAlchemyTimeoutError
 from temporalio.client import Client
+from temporalio.service import RPCError
 from temporalio.worker import UnsandboxedWorkflowRunner, Worker
 
 from apps.api.config import SystemConfig
@@ -21,6 +22,11 @@ from orchestrator.temporal.queues import CODEX_EXECUTION_TASK_QUEUE
 from orchestrator.temporal.scheduled_review import (
     ScheduledReviewActivities,
     ScheduledReviewWorkflow,
+)
+from orchestrator.temporal.worker_reliability_refresh import (
+    WorkerReliabilityRefreshActivities,
+    WorkerReliabilityRefreshWorkflow,
+    install_worker_reliability_schedule,
 )
 from orchestrator.temporal.workflows import TaskExecutionWorkflow
 
@@ -78,16 +84,22 @@ def _build_temporal_workers(
     *, client: Client, task_queue: str, task_service: Any, config: SystemConfig | None = None
 ) -> tuple[Worker, Worker]:
     activities = TaskExecutionActivities(service=task_service)
-    scheduled_activities = ScheduledReviewActivities(
-        task_service, config or SystemConfig.load_from_env()
-    )
+    system_config = config or SystemConfig.load_from_env()
+    scheduled_activities = ScheduledReviewActivities(task_service, system_config)
+    reliability_activities = WorkerReliabilityRefreshActivities(task_service, system_config)
     workflow_worker = Worker(
         client,
         task_queue=task_queue,
-        workflows=[TaskExecutionWorkflow, ScheduledReviewWorkflow],
+        workflows=[
+            TaskExecutionWorkflow,
+            ScheduledReviewWorkflow,
+            WorkerReliabilityRefreshWorkflow,
+        ],
         workflow_runner=UnsandboxedWorkflowRunner(),
         activities=[
             scheduled_activities.submit,
+            reliability_activities.refresh,
+            reliability_activities.advance_review,
             activities.classify_and_plan,
             activities.decompose_task,
             activities.select_next_node,
@@ -152,6 +164,10 @@ async def start_temporal_worker(
 
     worker_id, process_identity = _temporal_worker_identity()
     await _register_temporal_worker(task_service, worker_id=worker_id)
+    try:
+        await install_worker_reliability_schedule(client, task_queue)
+    except RPCError:
+        logger.exception("Could not install the worker reliability refresh schedule")
 
     workflow_worker, codex_execution_worker = _build_temporal_workers(
         client=client,

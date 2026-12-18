@@ -58,6 +58,10 @@ EXPECTED_TABLES = {
     "readiness_alert_deliveries",
     "readiness_alert_acknowledgments",
     "webhook_alert_deliveries",
+    "worker_attempt_usage",
+    "worker_reliability_reviews",
+    "worker_reliability_snapshots",
+    "benchmark_pair_outcomes",
 }
 
 

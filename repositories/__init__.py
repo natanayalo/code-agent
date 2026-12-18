@@ -39,6 +39,7 @@ from repositories.sqlalchemy_client_tokens import (
 )
 from repositories.sqlalchemy_plan import ExecutionPlanRepository
 from repositories.sqlalchemy_readiness_alerts import ReadinessAlertRepository
+from repositories.worker_reliability import WorkerReliabilityRepository
 
 __all__ = [
     "ArtifactRepository",
@@ -54,6 +55,7 @@ __all__ = [
     "ObservationRepository",
     "OperationalHealthRepository",
     "ReadinessAlertRepository",
+    "WorkerReliabilityRepository",
     "ScopedClientTokenAlreadyRevokedError",
     "ScopedClientTokenRepository",
     "PersonalMemoryRepository",

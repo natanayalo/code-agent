@@ -8,9 +8,19 @@ from typing import Any
 from uuid import uuid4
 
 from apps.observability import set_current_span_attribute
+from db.enums import CostUnit
 from workers.base import WorkerRequest
+from workers.usage_common import (
+    normalize_canonical_stage as normalize_canonical_stage,
+)
+from workers.usage_common import (
+    resolve_request_stage,
+    resolve_traffic_source,
+)
 
 logger = logging.getLogger(__name__)
+
+CODEX_PRICING_VERSION = "codex-standard-credits-v1"
 
 # Credits per million uncached input, cached input, and output tokens at Standard speed.
 # https://learn.chatgpt.com/docs/pricing#token-rates
@@ -20,16 +30,6 @@ _STANDARD_CREDIT_RATES = {
     "gpt-6.1-sol": (50, 2.5, 250),
     "gpt-6.2-sol": (50, 2.5, 250),
 }
-
-
-def _usage_stage(request: WorkerRequest) -> str:
-    if context := request.usage_context:
-        return context.stage
-    if (request.task_spec or {}).get("task_type") == "scout":
-        return "scout"
-    if request.read_only or request.constraints.get("read_only"):
-        return "read_only"
-    return "execution"
 
 
 def _token_count(usage: dict[str, Any], name: str) -> int | None:
@@ -99,7 +99,8 @@ class CodexUsageObserver:
     ) -> None:
         context = request.usage_context
         self.task_id = context.task_id if context is not None else request.task_id
-        self.stage = _usage_stage(request)
+        self.stage = resolve_request_stage(request).value
+        self.traffic_source = resolve_traffic_source(request).value
         self.model = model
         self.reasoning_effort = reasoning_effort
         self.keep_events = keep_events
@@ -109,16 +110,33 @@ class CodexUsageObserver:
     def observe(self, stdout: str, termination_reason: str, exit_code: int | None) -> str:
         usage, final_message, error_message = _read_codex_stream(stdout)
         metrics = _usage_counts(usage, self.model) if usage is not None else {}
+        attempt_number = len(self.attempts) + 1
+        attempt_id = f"{self.invocation_id}:{attempt_number}"
+        estimated_credits = metrics.get("estimated_standard_credits")
+        usage_available = bool(metrics)
+        has_estimated_credits = estimated_credits is not None
+        cost_unit = (
+            CostUnit.STANDARD_CREDITS.value if has_estimated_credits else CostUnit.UNKNOWN.value
+        )
+        pricing_version = CODEX_PRICING_VERSION if has_estimated_credits else None
         record = {
+            "attempt_id": attempt_id,
             "task_id": self.task_id,
+            "worker_type": "codex",
             "stage": self.stage,
+            "traffic_source": self.traffic_source,
             "invocation_id": self.invocation_id,
-            "attempt": len(self.attempts) + 1,
+            "attempt": attempt_number,
+            "attempt_number": attempt_number,
             "model": self.model,
             "reasoning_effort": self.reasoning_effort,
             "termination_reason": termination_reason,
             "exit_code": exit_code,
-            "usage_available": bool(metrics),
+            "usage_available": usage_available,
+            "cost_unit": cost_unit,
+            "pricing_version": pricing_version,
+            "billed_usd": None,
+            "estimated_credits": estimated_credits,
             **metrics,
         }
         self.attempts.append(record)

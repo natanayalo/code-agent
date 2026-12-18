@@ -203,6 +203,10 @@ async def test_temporal_worker_groups_all_runtime_components(monkeypatch) -> Non
     async def register(_service: object, *, worker_id: str) -> None:
         calls.append(f"register:{worker_id}")
 
+    async def install_schedule(connected_client: object, task_queue: str) -> None:
+        assert connected_client is client
+        calls.append(f"schedule:{task_queue}")
+
     async def heartbeat(_service: object, *, worker_id: str) -> None:
         calls.append(f"heartbeat:{worker_id}")
 
@@ -226,6 +230,7 @@ async def test_temporal_worker_groups_all_runtime_components(monkeypatch) -> Non
 
     monkeypatch.setattr(temporal_worker.Client, "connect", connect)
     monkeypatch.setattr(temporal_worker, "_register_temporal_worker", register)
+    monkeypatch.setattr(temporal_worker, "install_worker_reliability_schedule", install_schedule)
     monkeypatch.setattr(temporal_worker, "_heartbeat_temporal_worker", heartbeat)
     monkeypatch.setattr(temporal_worker, "observation_loop", observe)
     monkeypatch.setattr(
@@ -249,6 +254,7 @@ async def test_temporal_worker_groups_all_runtime_components(monkeypatch) -> Non
     assert calls == [
         "connect:temporal:7233",
         "register:worker-id",
+        "schedule:task-queue",
         "heartbeat:worker-id",
         "observe:worker-id:host:1",
         "dispatcher",
@@ -285,8 +291,9 @@ def test_temporal_worker_builds_workflow_and_bounded_execution_workers(monkeypat
 
     assert workflow.config["task_queue"] == "workflow-queue"
     assert workflow.config["workflow_runner"] == "runner"
-    assert len(workflow.config["activities"]) == 19
+    assert len(workflow.config["activities"]) == 21
     assert temporal_worker.ScheduledReviewWorkflow in workflow.config["workflows"]
+    assert temporal_worker.WorkerReliabilityRefreshWorkflow in workflow.config["workflows"]
     assert "persist_approval_decision" in workflow.config["activities"]
     assert "persist_rejected_session_state" in workflow.config["activities"]
     assert execution.config["task_queue"] == temporal_worker.CODEX_EXECUTION_TASK_QUEUE

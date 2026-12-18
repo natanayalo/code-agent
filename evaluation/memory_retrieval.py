@@ -11,7 +11,7 @@ from typing import Any
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError, field_validator
 
 from orchestrator.graph import build_load_memory_node
-from orchestrator.state import OrchestratorState
+from orchestrator.state import OrchestratorState, TaskRequest
 from repositories import PersonalMemoryRepository, ProjectMemoryRepository, session_scope
 
 _DEFAULT_SUITE_PATH = Path(__file__).with_name("memory_retrieval_suite.json")
@@ -453,11 +453,9 @@ def evaluate_memory_retrieval(
     results: list[MemoryRetrievalCaseResult] = []
     for case in sorted(suite.cases, key=lambda item: item.case_id):
         state = OrchestratorState(
-            task={
-                "task_text": case.task_text,
-                "repo_url": case.repo_url or suite.repo_url,
-                "branch": "master",
-            }
+            task=TaskRequest(
+                task_text=case.task_text, repo_url=case.repo_url or suite.repo_url, branch="master"
+            )
         )
         node_result = load_memory_node(state)
         payload = _memory_loaded_payload_from_result(node_result)

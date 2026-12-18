@@ -413,6 +413,68 @@ use a two-second operation budget. New submissions retain their own
 Temporal availability check and return 503 when Temporal is unavailable;
 durable reads and interaction responses remain available.
 
+### Worker Reliability and Cost
+
+The Metrics page displays 30-day and 90-day live results, separate billed USD and
+estimated-credit totals, and matched-pair benchmark decisions. A failed refresh
+records its own status and leaves the latest successful snapshot available.
+Reliability proposals in the Review Queue pin the evidence reviewed by the worker.
+Accepting one records an operator decision in that proposal.
+
+Migration `20261218_0058` adds the four reliability tables. The Temporal worker
+installs `worker-reliability:daily-refresh` paused, with a daily run at 06:00
+Asia/Jerusalem. Use **Refresh reliability** for a single run while the schedule
+is paused. For recurring runs, unpause the schedule in Temporal. Existing pause
+state is retained across worker restarts.
+
+For benchmark execution, prepare a dedicated loopback stack, database, and
+fixture repository using the isolation conventions in the
+[M29 mutation evaluation contract](../evaluation/m29_feature_mutation_contract.md).
+Use an allowlisted repo key for the fixture, disable independent in-workflow
+verification, and configure each arm to use its native read-only execution
+profile. The frozen JSON manifest uses the
+[`InvestigationManifest` schema](../evaluation/read_only_investigation_contract.py).
+It pins a cloneable fixture tag or branch and its commit, prompts, cited files and symbols, root-cause assertions,
+worker profiles, evaluator identity, and the SHA-256 of `RUBRIC_SYSTEM_PROMPT`.
+Prepare the entire case order before running the pilot so later batches can
+reuse the same cohort. The runner sends anonymous answers and the frozen
+assertions to the pinned neutral evaluator.
+
+Set `WORKER_RELIABILITY_DISPOSABLE_DB_URL`,
+`WORKER_RELIABILITY_DISPOSABLE_API_TOKEN`, and `OPENROUTER_API_KEY` for the
+disposable run. The example below runs the first 20 pairs from the frozen manifest.
+
+```bash
+.venv/bin/python -m scripts.e2e.run_worker_reliability_benchmark run \
+  --manifest investigation-suite.json --fixture /path/to/disposable/fixture \
+  --workspace-root /path/to/disposable/workspaces \
+  --api-url http://127.0.0.1:18000 --ack-disposable-stack \
+  --start 0 --stop 20 --output pilot-publication.json
+```
+
+Inspect the sanitized publication and verify its displayed SHA-256. Set
+`WORKER_RELIABILITY_PUBLISH_DB_URL` explicitly for the import destination.
+Import the pilot and subsequent contiguous ranges in order.
+
+```bash
+.venv/bin/python -m scripts.e2e.run_worker_reliability_benchmark import \
+  --publication pilot-publication.json --sha256 "$PUBLICATION_SHA256"
+```
+
+Set `CODE_AGENT_WORKER_RELIABILITY_PROMPT_DIGEST` and
+`CODE_AGENT_WORKER_RELIABILITY_ACCEPTANCE_DIGEST` on the refresh worker to the
+digests emitted by the runner. Model settings must also match the benchmark
+cohort. A change to the frozen prompt set, rubric, model settings, or thresholds
+produces a new comparison version. The snapshot API can still retrieve the prior cohort.
+
+Review handoff defaults to disabled. To enable it after verification, set
+`CODE_AGENT_WORKER_RELIABILITY_REVIEW_ENABLED=true`,
+`CODE_AGENT_WORKER_RELIABILITY_REVIEW_PROFILE` to a configured read-only profile,
+and `CODE_AGENT_WORKER_RELIABILITY_REVIEW_REPO_KEY` to its allowlisted repository.
+Pause the schedule and disable handoff to stop new scheduled reviews.
+
+### Execution health metrics
+
 Authenticated `/metrics` includes an `execution_health` object with command
 outbox counts and age, worker/dispatcher freshness, stuck interaction waits,
 and Temporal/Postgres terminal reconciliation. Dead letters, stuck waits, and

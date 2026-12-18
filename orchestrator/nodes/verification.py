@@ -33,6 +33,7 @@ from orchestrator.verification import (
     run_deterministic_verification,
     run_independent_verifier,
 )
+from orchestrator.worker_usage_persistence import merge_attempt_usages
 from workers import Worker
 
 __all__ = [
@@ -125,6 +126,7 @@ async def _run_independent_step(
     available_workers: dict,
     enable_independent_verifier: bool,
     deterministic_verifier_metadata: dict[str, Any] | None,
+    collected_usages: list[dict[str, Any]] | None = None,
 ) -> tuple[tuple[Literal["passed", "failed", "warning"], str] | None, str | None]:
     if not enable_independent_verifier:
         return None, None
@@ -154,6 +156,7 @@ async def _run_independent_step(
             state,
             worker_factory=available_workers,
             deterministic_verification=deterministic_verifier_metadata,
+            collected_usages=collected_usages,
         )
         independent_verifier_outcome = (status, summary)
         set_span_input_output(
@@ -244,28 +247,38 @@ def build_verify_result_node(
                 verification_commands,
             ) = await _run_deterministic_step(state, available_workers)
 
+            collected_usages: list[dict[str, Any]] = []
+            independent_enabled = enable_independent_verifier and (
+                state.task.constraints.get("enable_independent_verifier") is not False
+            )
             (
                 independent_verifier_outcome,
                 independent_verifier_reason_code,
             ) = await _run_independent_step(
                 state,
                 available_workers,
-                enable_independent_verifier,
+                independent_enabled,
                 deterministic_verifier_metadata,
+                collected_usages=collected_usages,
             )
 
             extra_events = _build_extra_events(
                 verification_commands, deterministic_verifier_metadata
             )
 
-            return verify_result(
+            update = verify_result(
                 state,
-                enable_independent_verifier=enable_independent_verifier,
+                enable_independent_verifier=independent_enabled,
                 deterministic_verifier_outcome=deterministic_verifier_outcome,
                 deterministic_verifier_metadata=deterministic_verifier_metadata,
                 independent_verifier_outcome=independent_verifier_outcome,
                 independent_verifier_reason_code=independent_verifier_reason_code,
                 extra_timeline_events=extra_events,
             )
+            if collected_usages:
+                update["attempt_usages"] = merge_attempt_usages(
+                    state.attempt_usages, collected_usages
+                )
+            return update
 
     return verify_result_node

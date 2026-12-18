@@ -9,8 +9,9 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
+from db.models import PersonalMemory, ProjectMemory
 from orchestrator.graph import build_load_memory_node
-from orchestrator.state import MemoryEntry, OrchestratorState, SessionRef
+from orchestrator.state import MemoryEntry, OrchestratorState, SessionRef, TaskRequest
 from repositories import (
     PersonalMemoryRepository,
     ProjectMemoryRepository,
@@ -274,7 +275,7 @@ def _seed_assisted_contexts(
                 external_thread_id=conversation.external_thread_id,
             )
             for fixture in case.memory_fixtures:
-                kwargs = {
+                kwargs: dict[str, Any] = {
                     "memory_key": fixture.memory_key,
                     "value": fixture.value,
                     "source": fixture.source,
@@ -298,7 +299,7 @@ def _run_load_memory(
     session_ref: SessionRef | None,
 ) -> dict[str, Any]:
     state = OrchestratorState(
-        task={"task_text": case.task_text, "repo_url": repo_url, "branch": "master"},
+        task=TaskRequest(task_text=case.task_text, repo_url=repo_url, branch="master"),
         session=session_ref,
     )
     return load_memory_node(state)
@@ -334,6 +335,7 @@ def _observed_fixture_entries(
         for case in suite.cases:
             entries: dict[tuple[str, str], MemoryEntry] = {}
             for fixture in case.memory_fixtures:
+                row: PersonalMemory | ProjectMemory | None
                 if fixture.category == "personal":
                     row = personal_repo.get(memory_key=fixture.memory_key)
                 else:
@@ -437,7 +439,7 @@ def _phase_observation(
     evaluated_at: datetime | None = None,
 ) -> PhaseObservation:
     memory = result["memory"]
-    payload = next(
+    payload: dict[str, Any] = next(
         (
             event.payload
             for event in result.get("timeline_events", [])

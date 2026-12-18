@@ -38,6 +38,10 @@ EXPECTED_TABLES = {
     "readiness_alert_states",
     "readiness_alert_deliveries",
     "webhook_alert_deliveries",
+    "worker_attempt_usage",
+    "worker_reliability_reviews",
+    "worker_reliability_snapshots",
+    "benchmark_pair_outcomes",
     "readiness_alert_acknowledgments",
 }
 
@@ -64,6 +68,7 @@ EXPECTED_CHECK_CONSTRAINTS = {
         "ck_proposals_proposal_type": {
             "scout",
             "reflection",
+            "worker_reliability",
         },
     },
     "memory_proposals": {

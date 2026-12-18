@@ -20,9 +20,10 @@ from apps.observability import (
     set_span_input_output,
     start_optional_span,
 )
-from db.enums import WorkerRuntimeMode
+from db.enums import CanonicalStage, WorkerRuntimeMode
 from orchestrator.brain import extract_json_block
 from orchestrator.state import OrchestratorState, is_task_read_only
+from orchestrator.worker_usage_persistence import extract_attempt_usages
 from tools import ToolPermissionLevel
 from tools.numeric import coerce_positive_int_like
 from workers import Worker, WorkerRequest, WorkerResult
@@ -544,7 +545,9 @@ def _build_independent_verifier_request(
     budget["worker_timeout_seconds"] = timeout_seconds
 
     return WorkerRequest(
-        usage_context=WorkerUsageContext(task_id=state.task.task_id, stage="verification"),
+        usage_context=WorkerUsageContext(
+            task_id=state.task.task_id, stage=CanonicalStage.VERIFICATION
+        ),
         session_id=state.session.session_id if state.session is not None else None,
         task_id=state.task.task_id,
         repo_url=state.task.repo_url,
@@ -644,6 +647,7 @@ async def _execute_verifier_worker(
     state: OrchestratorState,
     timeout_seconds: int,
     is_last_worker: bool,
+    collected_usages: list[dict[str, Any]] | None = None,
 ) -> tuple[Literal["passed", "failed", "warning"] | None, str | None, str | None]:
     try:
         with start_optional_span(
@@ -665,6 +669,15 @@ async def _execute_verifier_worker(
                 worker.run(request, system_prompt=f"{prompt}\n\n{handoff}".rstrip()),
                 timeout=timeout_seconds + _INDEPENDENT_VERIFIER_TIMEOUT_GRACE_SECONDS,
             )
+            if collected_usages is not None:
+                collected_usages.extend(
+                    extract_attempt_usages(
+                        verifier_result.budget_usage,
+                        default_task_id=state.task.task_id,
+                        default_worker_type=worker_type,
+                        default_stage="verification",
+                    )
+                )
 
             if model := verifier_result.model_execution:
                 logger.info(
@@ -705,6 +718,7 @@ async def run_independent_verifier(
     *,
     worker_factory: Mapping[str, Worker] | None,
     deterministic_verification: Mapping[str, Any] | None = None,
+    collected_usages: list[dict[str, Any]] | None = None,
 ) -> tuple[Literal["passed", "failed", "warning"], str, str | None]:
     """Run independent verifier through native workers in read-only mode with fallback."""
     if state.result is None:
@@ -739,7 +753,13 @@ async def run_independent_verifier(
     for i, (worker_type, worker) in enumerate(verifier_workers):
         is_last = i == len(verifier_workers) - 1
         status, msg, code = await _execute_verifier_worker(
-            worker_type, worker, request, state, timeout_seconds, is_last
+            worker_type,
+            worker,
+            request,
+            state,
+            timeout_seconds,
+            is_last,
+            collected_usages=collected_usages,
         )
         if status is not None:
             assert msg is not None
@@ -760,7 +780,9 @@ def _build_deterministic_verification_request(
         constraints["apply_diff_text"] = state.result.diff_text
 
     return WorkerRequest(
-        usage_context=WorkerUsageContext(task_id=state.task.task_id, stage="verification"),
+        usage_context=WorkerUsageContext(
+            task_id=state.task.task_id, stage=CanonicalStage.VERIFICATION
+        ),
         session_id=state.session.session_id if state.session is not None else None,
         task_id=state.task.task_id,
         repo_url=state.task.repo_url,

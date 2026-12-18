@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 import pytest
 
-from db.enums import WorkerRuntimeMode
+from db.enums import CanonicalStage, WorkerRuntimeMode
 from sandbox.codex_lease import MANAGED_CODEX_HOME_ENV
 from sandbox.native_agent_executor import NativeAgentExecution, native_executor_workspace_handle
 from workers import CodexCliWorker
@@ -34,7 +34,7 @@ def test_records_available_usage_per_attempt_without_retaining_events(caplog):
     observer = CodexUsageObserver(
         WorkerRequest(
             task_text="Check results",
-            usage_context=WorkerUsageContext(stage="review", task_id="task-1"),
+            usage_context=WorkerUsageContext(stage=CanonicalStage.REVIEW, task_id="task-1"),
         ),
         model="gpt-6.1-terra",
         reasoning_effort="high",
@@ -93,7 +93,9 @@ def test_missing_or_unsupported_usage_does_not_invent_cost(model, usage, expecte
     assert observer.observe(stream, "timeout", None) == stream
     record = observer.attempts[0]
     assert record["task_id"] == "task-2"
-    assert record["stage"] == "read_only"
+    assert record["stage"] == "investigation"
+    assert record["attempt_id"].endswith(":1")
+    assert record["billed_usd"] is None
     assert record["termination_reason"] == "timeout"
     assert "estimated_standard_credits" not in record
     assert (
@@ -152,5 +154,8 @@ def test_managed_codex_run_stores_usage_without_event_capture(
     assert not native_usage["event_capture_enabled"]
     [usage] = native_usage["usage_attempts"]
     assert usage["task_id"] == "task-usage"
-    assert usage["stage"] == "execution"
+    assert usage["stage"] == "coding"
+    assert usage["pricing_version"] == "codex-standard-credits-v1"
+    assert usage["cost_unit"] == "standard_credits"
+    assert usage["billed_usd"] is None
     assert usage["cached_input_share"] == 0.4

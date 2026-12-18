@@ -42,32 +42,29 @@ def list_proposals(
     )
 
 
-@router.post("/{proposal_id}/accept", response_model=TaskSnapshot)
+@router.post("/{proposal_id}/accept", response_model=TaskSnapshot | ProposalSnapshot)
 def accept_proposal(
     proposal_id: UUID,
     task_service: TaskExecutionService = Depends(get_task_service),
-) -> TaskSnapshot:
-    """Accept a proposal and promote it to a Temporal execution task."""
-    result_status, task_snapshot, detail = task_service.accept_proposal(str(proposal_id))
+) -> TaskSnapshot | ProposalSnapshot:
+    """Accept a proposal and return its decision or resulting execution task."""
+    result_status, snapshot, detail = task_service.accept_proposal(str(proposal_id))
     if result_status == "not_found":
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=detail or f"Proposal '{proposal_id}' was not found.",
         )
+    if snapshot is not None:
+        return snapshot
     if result_status == "conflict":
-        if task_snapshot is not None:
-            # If it's already accepted and we have the task, return it
-            return task_snapshot
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail=detail or "Proposal cannot be accepted.",
         )
-    if task_snapshot is None:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Failed to create task from proposal.",
-        )
-    return task_snapshot
+    raise HTTPException(
+        status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+        detail="Failed to accept proposal.",
+    )
 
 
 @router.post("/{proposal_id}/reject", response_model=ProposalSnapshot)

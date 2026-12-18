@@ -46,6 +46,7 @@ from orchestrator.scout_proposals import (
     validate_scout_proposal_payload,
 )
 from orchestrator.state import OrchestratorState
+from orchestrator.worker_usage_persistence import persist_state_attempt_usages
 from repositories import (
     ArtifactRepository,
     ExecutionPlanRepository,
@@ -853,6 +854,12 @@ def _persist_execution_outcome(
             started_at=started_at,
             finished_at=finished_at,
             retention_expires_at=retention_expires_at,
+        )
+        persist_state_attempt_usages(
+            session,
+            task_id=task_id,
+            state=state,
+            worker_run_id=worker_run.id,
         )
         if task.execution_plan is not None and state.node_outcomes:
             _persist_decomposed_node_outcomes(

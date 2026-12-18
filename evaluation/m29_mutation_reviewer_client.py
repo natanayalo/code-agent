@@ -81,11 +81,16 @@ def _parse_json_verdict(raw_content: str | None) -> tuple[bool, tuple[str, ...],
         return False, (f"Failed to parse verdict JSON: {exc}",), f"json_parse_error:{exc}"
 
 
-def _build_completion_payload(model_name: str, user_prompt: str, max_tokens: int) -> dict[str, Any]:
+def _build_completion_payload(
+    model_name: str,
+    user_prompt: str,
+    max_tokens: int,
+    system_prompt: str = NEUTRAL_EVALUATOR_SYSTEM_PROMPT,
+) -> dict[str, Any]:
     return {
         "model": model_name,
         "messages": [
-            {"role": "system", "content": NEUTRAL_EVALUATOR_SYSTEM_PROMPT},
+            {"role": "system", "content": system_prompt},
             {"role": "user", "content": user_prompt},
         ],
         "temperature": 0.0,
@@ -168,7 +173,11 @@ class OpenRouterNeutralReviewerClient:
         )
 
     def _execute_completion_request(
-        self, user_prompt: str, manifest: NeutralEvaluatorManifest
+        self,
+        user_prompt: str,
+        manifest: NeutralEvaluatorManifest,
+        *,
+        system_prompt: str = NEUTRAL_EVALUATOR_SYSTEM_PROMPT,
     ) -> tuple[dict[str, Any] | None, str | None]:
         if "/" in manifest.model or self._is_local_endpoint():
             model_name = manifest.model
@@ -181,7 +190,9 @@ class OpenRouterNeutralReviewerClient:
         }
         if self.api_key:
             headers["Authorization"] = f"Bearer {self.api_key}"
-        payload = _build_completion_payload(model_name, user_prompt, manifest.budget.max_tokens)
+        payload = _build_completion_payload(
+            model_name, user_prompt, manifest.budget.max_tokens, system_prompt
+        )
         max_retries = 5
         last_error = None
         for attempt in range(max_retries + 1):
@@ -322,6 +333,21 @@ class OpenRouterNeutralReviewerClient:
             )
 
         return self._process_completion_response(resp_json, manifest)
+
+    def review_blinded_answer(
+        self, prompt: str, manifest: NeutralEvaluatorManifest, *, system_prompt: str
+    ) -> NeutralReviewOutcome:
+        """Evaluate an anonymous answer with a pinned rubric and no model fallback."""
+        if hashlib.sha256(system_prompt.encode()).hexdigest() != manifest.system_prompt_sha256:
+            raise ValueError("The evaluator manifest does not match the frozen rubric prompt.")
+        response, error = self._execute_completion_request(
+            prompt, manifest, system_prompt=system_prompt
+        )
+        if response is None:
+            return NeutralReviewOutcome(
+                passed=False, evaluator_identity_status="unavailable", reason=error
+            )
+        return self._process_completion_response(response, manifest)
 
 
 def build_custom_neutral_evaluator(

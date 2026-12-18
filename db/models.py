@@ -1179,3 +1179,9 @@ from db.readiness_alert_models import (  # noqa: E402,F401
     ReadinessAlertState,
 )
 from db.webhook_alert_models import WebhookAlertDelivery  # noqa: E402,F401
+from db.worker_reliability_models import (  # noqa: E402,F401
+    BenchmarkPairOutcome,
+    WorkerAttemptUsage,
+    WorkerReliabilityReview,
+    WorkerReliabilitySnapshot,
+)

@@ -23,7 +23,7 @@ from apps.api.client_tokens import ClientPrincipal
 from apps.api.config import SystemConfig
 from db.enums import ProposalStatus, ProposalType
 from db.models import Proposal, Task
-from orchestrator.execution import TaskExecutionService
+from orchestrator.execution import ProposalSnapshot, TaskExecutionService
 from privacy.redaction import sanitize_untrusted_prose
 from repositories import session_scope
 
@@ -66,6 +66,14 @@ class SafeProposalListResponse(SafeObservationModel):
     offset: int = Field(ge=0)
     has_more: bool
     prose_trust: Literal["untrusted_external"] = "untrusted_external"
+
+
+class SafeReliabilityDecision(SafeProposalSummary):
+    """Bridge response for a recorded recommendation decision."""
+
+    decision_mode: Literal["record_only"]
+    snapshot_id: str
+    accepted_at: datetime
 
 
 def _resolve_proposal_repo_key(
@@ -251,9 +259,9 @@ def accept_bridge_proposal(
     principal: ClientPrincipal,
     system_config: SystemConfig,
     task_service: TaskExecutionService,
-) -> SafeTaskDetail:
-    """Promote an authorized proposal into a coding task and return sanitized task detail."""
-    _authorize_single_proposal(
+) -> SafeTaskDetail | SafeReliabilityDecision:
+    """Return the authorized proposal decision or sanitized resulting task."""
+    repo_key = _authorize_single_proposal(
         proposal_id,
         principal=principal,
         system_config=system_config,
@@ -263,14 +271,16 @@ def accept_bridge_proposal(
     result_status, task_snapshot, detail = task_service.accept_proposal(proposal_id)
     if result_status == "not_found":
         raise BridgeProposalNotFoundError(proposal_id)
-    if result_status == "conflict":
-        if task_snapshot is not None:
-            return get_safe_task(
-                task_service.session_factory,
-                task_id=task_snapshot.task_id,
-                principal=principal,
-                system_config=system_config,
-            )
+    if isinstance(task_snapshot, ProposalSnapshot):
+        safe = _to_safe_proposal(task_snapshot, repo_key=repo_key)
+        metadata = task_snapshot.metadata_payload
+        return SafeReliabilityDecision.model_validate(
+            {
+                **safe.model_dump(),
+                **{key: metadata[key] for key in ("decision_mode", "snapshot_id", "accepted_at")},
+            }
+        )
+    if result_status == "conflict" and task_snapshot is None:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail={

@@ -30,6 +30,7 @@ import {
   ProjectMemoryUpsertRequest,
 } from '../types/memory';
 import { ProposalSnapshot, ProposalStatus, ProposalType } from '../types/proposal';
+import type { ReliabilitySnapshot, ReliabilityView } from '../types/workerReliability';
 import { DeploymentStatus, MergeDeployment, MergeDeploymentEligibility, SeenemAllRelease } from '../types/release';
 import { ToolDefinition, SandboxStatusResponse, RuntimeManifest } from '../types/system';
 
@@ -682,7 +683,7 @@ export const api = {
     }
   },
 
-  async acceptProposal(proposalId: string): Promise<TaskSnapshot> {
+  async acceptProposal(proposalId: string): Promise<TaskSnapshot | ProposalSnapshot> {
     try {
       return await fetchWithAuth(`/proposals/${proposalId}/accept`, {
         method: 'POST',
@@ -691,6 +692,18 @@ export const api = {
       console.warn(`Failed to accept proposal ${proposalId}`, error);
       throw error;
     }
+  },
+
+  async getWorkerReliability(): Promise<ReliabilityView> {
+    return fetchWithAuth('/metrics/worker-reliability');
+  },
+
+  async getWorkerReliabilitySnapshot(snapshotId: string): Promise<ReliabilitySnapshot> {
+    return fetchWithAuth(`/metrics/worker-reliability/snapshots/${encodeURIComponent(snapshotId)}`);
+  },
+
+  async refreshWorkerReliability(): Promise<{ status: string }> {
+    return fetchWithAuth('/metrics/worker-reliability/refresh', { method: 'POST' });
   },
 
   async rejectProposal(proposalId: string): Promise<ProposalSnapshot> {

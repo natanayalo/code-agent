@@ -91,6 +91,9 @@ class SystemConfig:
     retention_seconds: int = DEFAULT_RETENTION_SECONDS
     github_owner_login: str | None = None
     github_issue_label: str = "code-agent"
+    worker_reliability_review_enabled: bool = False
+    worker_reliability_review_profile: str | None = None
+    worker_reliability_review_repo_key: str | None = None
 
     @classmethod
     def load_from_env(cls, env: Mapping[str, str] | None = None) -> SystemConfig:
@@ -162,6 +165,15 @@ class SystemConfig:
             github_owner_login=(environ.get("CODE_AGENT_GITHUB_OWNER_LOGIN") or "").strip() or None,
             github_issue_label=(environ.get("CODE_AGENT_GITHUB_ISSUE_LABEL") or "").strip()
             or "code-agent",
+            worker_reliability_review_enabled=is_enabled(
+                environ.get("CODE_AGENT_WORKER_RELIABILITY_REVIEW_ENABLED"), default=False
+            ),
+            worker_reliability_review_profile=(
+                environ.get("CODE_AGENT_WORKER_RELIABILITY_REVIEW_PROFILE", "").strip() or None
+            ),
+            worker_reliability_review_repo_key=(
+                environ.get("CODE_AGENT_WORKER_RELIABILITY_REVIEW_REPO_KEY", "").strip() or None
+            ),
         )
 
     def resolve_repo_key(self, key: str | None) -> str | None:

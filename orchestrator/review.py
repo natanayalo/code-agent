@@ -18,6 +18,7 @@ from apps.observability import (
     set_span_input_output,
     start_optional_span,
 )
+from db.enums import CanonicalStage
 from orchestrator.hierarchical_budget import resolve_effective_review_repair_budget
 from orchestrator.review_completion import manual_review_handoff_update
 from orchestrator.review_suppression import (
@@ -35,6 +36,10 @@ from orchestrator.review_suppression import (
 )
 from orchestrator.state import OrchestratorState, is_task_read_only
 from orchestrator.verification import verification_report_for_review
+from orchestrator.worker_usage_persistence import (
+    extract_attempt_usages,
+    merge_attempt_usages,
+)
 from tools import ToolPermissionLevel
 from tools.numeric import coerce_positive_int_like
 from workers import Worker, WorkerRequest, WorkerRuntimeMode
@@ -172,7 +177,7 @@ def _build_review_request(state: OrchestratorState) -> WorkerRequest:
         constraints.pop("granted_permission", None)
 
     return WorkerRequest(
-        usage_context=WorkerUsageContext(task_id=state.task.task_id, stage="review"),
+        usage_context=WorkerUsageContext(task_id=state.task.task_id, stage=CanonicalStage.REVIEW),
         session_id=state.session.session_id if state.session else None,
         repo_url=state.task.repo_url,
         branch=state.task.branch,
@@ -199,6 +204,7 @@ async def _execute_independent_reviewer(
     review_prompt: str,
     state: OrchestratorState,
     timeout_seconds: int,
+    collected_usages: list[dict[str, Any]] | None = None,
 ) -> ReviewResult | None:
     started = time.monotonic()
     if worker_type == "codex" and review_request.model_execution is None:
@@ -224,6 +230,15 @@ async def _execute_independent_reviewer(
                 timeout=timeout_seconds,
             )
             set_span_input_output(input_data=None, output_data=review_run_result.summary)
+            if collected_usages is not None:
+                collected_usages.extend(
+                    extract_attempt_usages(
+                        review_run_result.budget_usage,
+                        default_task_id=state.task.task_id,
+                        default_worker_type=worker_type,
+                        default_stage="review",
+                    )
+                )
 
         if review_run_result.status != "success":
             logger.warning(
@@ -237,18 +252,6 @@ async def _execute_independent_reviewer(
         )
         if parsed_review is None:
             logger.warning("Independent review output could not be parsed into ReviewResult.")
-            if review_run_result.status != "success" or review_run_result.failure_kind in {
-                "provider_error",
-                "provider_auth",
-                "sandbox_infra",
-                "timeout",
-                "model_error",
-                "unknown",
-            }:
-                logger.info(
-                    f"Retrying independent review with next worker after {worker_type} failure",
-                    extra={"task_id": state.task.task_id},
-                )
             return None
         model = review_run_result.model_execution
         execution = ReviewExecution(
@@ -409,6 +412,29 @@ def _build_review_prompt_for_state(state: OrchestratorState) -> str:
     return f"{handoff}\n\n{review_prompt}" if handoff else review_prompt
 
 
+def _review_outcome_update(state: OrchestratorState, review: ReviewResult) -> dict[str, Any]:
+    if review.reviewer_kind != "independent_reviewer":
+        review = review.model_copy(update={"reviewer_kind": "independent_reviewer"})
+    review = _apply_independent_review_suppression(review, constraints=state.task.constraints)
+    repair_update = _repair_handoff_update(state, review)
+    if repair_update is not None:
+        return repair_update
+    if review.findings:
+        return manual_review_handoff_update(state, review)
+    task = state.task
+    if task.constraints.get(REPAIR_REQUEST_CONSTRAINT) is not None:
+        task = task.model_copy(
+            update={"constraints": _cleanup_repair_handoff_constraints(task.constraints)}
+        )
+    return {
+        "current_step": "review_result",
+        "task": task.model_dump(),
+        "review": review.model_dump(),
+        "repair_handoff_requested": False,
+        "progress_updates": [*state.progress_updates, "independent review completed"],
+    }
+
+
 async def review_result(
     state: OrchestratorState,
     *,
@@ -440,7 +466,9 @@ async def review_result(
         route_reason=state.route.route_reason if state.route else None,
         verification_summary=state.verification.summary if state.verification else None,
     ):
-        for i, (worker_type, worker) in enumerate(reviewer_workers):
+        collected_usages: list[dict[str, Any]] = []
+        update: dict[str, Any] = {"current_step": "review_result"}
+        for worker_type, worker in reviewer_workers:
             if worker_type == state.dispatch.worker_type:
                 logger.warning(
                     f"Independent review is using the same worker type "
@@ -448,41 +476,17 @@ async def review_result(
                 )
 
             parsed_review = await _execute_independent_reviewer(
-                worker_type, worker, review_request, review_prompt, state, timeout_seconds
+                worker_type,
+                worker,
+                review_request,
+                review_prompt,
+                state,
+                timeout_seconds,
+                collected_usages=collected_usages,
             )
-            if parsed_review is None:
-                if i < len(reviewer_workers) - 1:
-                    continue
-                return {"current_step": "review_result"}
-
-            if parsed_review.reviewer_kind != "independent_reviewer":
-                parsed_review = parsed_review.model_copy(
-                    update={"reviewer_kind": "independent_reviewer"}
-                )
-            parsed_review = _apply_independent_review_suppression(
-                parsed_review,
-                constraints=state.task.constraints,
-            )
-            repair_update = _repair_handoff_update(state, parsed_review)
-            if repair_update is not None:
-                return repair_update
-
-            if parsed_review.findings:
-                return manual_review_handoff_update(state, parsed_review)
-
-            updated_task = state.task
-            constraints = state.task.constraints
-            if constraints.get(REPAIR_REQUEST_CONSTRAINT) is not None:
-                updated_task = state.task.model_copy(
-                    update={"constraints": _cleanup_repair_handoff_constraints(constraints)}
-                )
-
-            return {
-                "current_step": "review_result",
-                "task": updated_task.model_dump(),
-                "review": parsed_review.model_dump(),
-                "repair_handoff_requested": False,
-                "progress_updates": [*state.progress_updates, "independent review completed"],
-            }
-
-        return {"current_step": "review_result"}
+            if parsed_review is not None:
+                update = _review_outcome_update(state, parsed_review)
+                break
+        if collected_usages:
+            update["attempt_usages"] = merge_attempt_usages(state.attempt_usages, collected_usages)
+        return update

@@ -1,0 +1,101 @@
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { MemoryRouter } from 'react-router-dom';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { api } from '../services/api';
+import type { ReliabilitySnapshot, WorkerWindowMetrics } from '../types/workerReliability';
+import { WorkerReliabilitySection } from './WorkerReliabilitySection';
+
+vi.mock('../services/api', () => ({
+  api: {
+    getWorkerReliability: vi.fn(),
+    getWorkerReliabilitySnapshot: vi.fn(),
+    refreshWorkerReliability: vi.fn(),
+  },
+}));
+
+const worker: WorkerWindowMetrics = {
+  attempted_tasks: 10,
+  verified_delivery_rate: 0.6,
+  workflow_completion_rate: 0.9,
+  missing_verification_count: 3,
+  first_pass_success_rate: 0.7,
+  intervention_rate: 0.1,
+  median_latency_seconds: 11,
+  p90_latency_seconds: 33,
+  failure_reasons: { worker_failed: 1 },
+  cost: {
+    cost_coverage_rate: 0.8,
+    unknown_cost_count: 2,
+    cost_per_attempted_task_usd: null,
+    cost_per_verified_delivery_usd: null,
+    cost_per_attempted_task_credits: 1,
+    cost_per_verified_delivery_credits: 2,
+  },
+};
+const snapshot: ReliabilitySnapshot = {
+  snapshot_id: 'snapshot-1',
+  comparison_version: 'cohort-1',
+  status: 'ready',
+  computed_at: '2026-12-18T08:00:00Z',
+  error_message: null,
+  payload: {
+    operational: {
+      '30d': { providers: { codex: worker } },
+      '90d': { providers: { codex: { ...worker, attempted_tasks: 25 } } },
+    },
+    comparison: {
+      baseline_worker: 'codex',
+      candidate_worker: 'antigravity',
+      valid_pairs: 20,
+      decision_checkpoint: null,
+      next_checkpoint: 40,
+      decision_status: 'pilot_complete_collecting',
+      exclusion_reasons: { invalid_fixture: 1 },
+      verified_delivery_diff: { point_estimate: 0.1, ci_low: -0.05, ci_high: 0.2 },
+      cost_ratio: null,
+      cost_suppression_reason: 'insufficient_cost_coverage:baseline=0.8,candidate=0.9',
+    },
+  },
+};
+
+function view(snapshotId?: string) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(
+    <QueryClientProvider client={client}>
+      <MemoryRouter><WorkerReliabilitySection snapshotId={snapshotId} /></MemoryRouter>
+    </QueryClientProvider>,
+  );
+}
+
+describe('WorkerReliabilitySection', () => {
+  beforeEach(() => vi.resetAllMocks());
+
+  it('keeps the last good trends after refresh failure and switches windows', async () => {
+    vi.mocked(api.getWorkerReliability).mockResolvedValue({
+      latest_good: snapshot,
+      latest_refresh: { ...snapshot, status: 'failed', error_message: 'Refresh failed.' },
+      stale: true,
+    });
+    vi.mocked(api.refreshWorkerReliability).mockResolvedValue({ status: 'requested' });
+    view();
+    expect(await screen.findByText('Refresh failed.')).toBeVisible();
+    expect(screen.getByText('Showing the last successful snapshot.')).toBeVisible();
+    expect(screen.getByText('80.0% · 2 unknown')).toBeVisible();
+    expect(screen.getByText(/10.0 pp \(CI -5.0 pp to 20.0 pp\)/)).toBeVisible();
+    expect(screen.getByText(/Each worker needs at least 90%/)).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: '90 days' }));
+    expect(screen.getByText('25')).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh reliability' }));
+    await waitFor(() => expect(api.refreshWorkerReliability).toHaveBeenCalledOnce());
+  });
+
+  it('loads a pinned snapshot directly', async () => {
+    vi.mocked(api.getWorkerReliabilitySnapshot).mockResolvedValue(snapshot);
+    view(snapshot.snapshot_id);
+    expect(await screen.findByText('Paired benchmarks')).toBeVisible();
+    expect(api.getWorkerReliabilitySnapshot).toHaveBeenCalledWith(snapshot.snapshot_id);
+    expect(api.getWorkerReliability).not.toHaveBeenCalled();
+    expect(screen.getByRole('link', { name: 'View latest snapshot' })).toHaveAttribute('href', '/metrics');
+  });
+});
