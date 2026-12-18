@@ -265,6 +265,8 @@ completed-task ledger; keep completed work here instead.
 
 ### Documentation
 
+- Docs: record Temporal gate and reliability evidence ([#543](https://github.com/natanayalo/code-agent/pull/543))
+
 - Docs(bridge): record M32-5 live verification ([#500](https://github.com/natanayalo/code-agent/pull/500))
 
 - Docs: sync M32-0 repository gate status after PR 430 splits ([#490](https://github.com/natanayalo/code-agent/pull/490))
@@ -301,6 +303,8 @@ completed-task ledger; keep completed work here instead.
 
 
 ### Fixed
+
+- Fix(deps): patch dashboard development dependencies ([#545](https://github.com/natanayalo/code-agent/pull/545))
 
 - Fix: provision pip requirements for opted-in repositories ([#540](https://github.com/natanayalo/code-agent/pull/540))
 
