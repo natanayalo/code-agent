@@ -304,6 +304,8 @@ completed-task ledger; keep completed work here instead.
 
 ### Fixed
 
+- Fix(deps): patch dashboard development dependencies ([#545](https://github.com/natanayalo/code-agent/pull/545))
+
 - Fix: provision pip requirements for opted-in repositories ([#540](https://github.com/natanayalo/code-agent/pull/540))
 
 - Fix: require GitHub App credentials for selected repositories ([#536](https://github.com/natanayalo/code-agent/pull/536))
