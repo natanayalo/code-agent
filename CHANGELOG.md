@@ -159,6 +159,8 @@ completed-task ledger; keep completed work here instead.
 
 ### Changed
 
+- Clear the remaining dashboard dependency alerts ([#546](https://github.com/natanayalo/code-agent/pull/546))
+
 - Add broker-side GitHub App installation token minting ([#527](https://github.com/natanayalo/code-agent/pull/527))
 
 - Run post-run lint in the native Codex sandbox ([#525](https://github.com/natanayalo/code-agent/pull/525))
