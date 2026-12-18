@@ -212,6 +212,8 @@ completed-task ledger; keep completed work here instead.
 
 ### Dependencies
 
+- Chore(deps): update uvicorn and pyyaml ([#544](https://github.com/natanayalo/code-agent/pull/544))
+
 - Chore(deps-dev): bump vite from 8.3.5 to 8.4.4 in /dashboard ([#537](https://github.com/natanayalo/code-agent/pull/537))
 
 - Chore(deps): bump fastapi and arize-phoenix-otel ([#495](https://github.com/natanayalo/code-agent/pull/495))
