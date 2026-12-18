@@ -18,7 +18,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     try {
       const { authenticated } = await api.auth.status();
       setAuthenticated(authenticated);
-    } catch (error) {
+    } catch {
       setAuthenticated(false);
     } finally {
       setLoading(false);
