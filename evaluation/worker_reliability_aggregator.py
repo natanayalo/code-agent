@@ -65,6 +65,10 @@ class ProviderCostSummary(BaseModel):
     cost_per_verified_delivery_credits: float | None = None
     spend_by_stage_usd: dict[str, float] = Field(default_factory=dict)
     spend_by_stage_credits: dict[str, float] = Field(default_factory=dict)
+    total_tokens: int | None = None
+    tokens_per_attempted_task: float | None = None
+    tokens_per_verified_delivery: float | None = None
+    cached_input_share: float | None = None
 
 
 class ProviderWindowMetrics(BaseModel):
@@ -231,6 +235,53 @@ def _safe_avg(total: float | None, count: int) -> float | None:
     return round(total / count, 6) if total is not None and count > 0 else None
 
 
+def _row_total_tokens(row: WorkerAttemptUsage) -> int | None:
+    if row.total_tokens is not None:
+        return int(row.total_tokens)
+    if row.input_tokens is not None and row.output_tokens is not None:
+        return (
+            int(row.input_tokens) + int(row.output_tokens) + int(row.reasoning_output_tokens or 0)
+        )
+    return None
+
+
+def _summarize_token_burn(
+    task_cost_records: list[tuple[bool, list[WorkerAttemptUsage]]],
+    usages: list[WorkerAttemptUsage],
+) -> tuple[int | None, float | None, float | None, float | None]:
+    """Compute token burn across token-complete tasks and cached share across input rows."""
+    complete_total = 0
+    complete_tasks = 0
+    complete_verified = 0
+    for is_verified, task_usages in task_cost_records:
+        if not task_usages:
+            continue
+        row_totals = [_row_total_tokens(row) for row in task_usages]
+        if all(val is not None for val in row_totals):
+            complete_tasks += 1
+            complete_verified += int(is_verified)
+            complete_total += sum(val for val in row_totals if val is not None)
+    cached_input = 0
+    total_input = 0
+    for row in usages:
+        if (
+            row.input_tokens is not None
+            and row.input_tokens > 0
+            and row.cached_input_tokens is not None
+        ):
+            total_input += int(row.input_tokens)
+            cached_input += int(row.cached_input_tokens)
+    cached_share = round(cached_input / total_input, 4) if total_input > 0 else None
+    if complete_tasks == 0:
+        return None, None, None, cached_share
+    return (
+        complete_total,
+        round(complete_total / complete_tasks, 2),
+        round(complete_total / complete_verified, 2) if complete_verified > 0 else None,
+        cached_share,
+    )
+
+
 def _summarize_provider_costs(
     usages: list[WorkerAttemptUsage],
     *,
@@ -268,6 +319,9 @@ def _summarize_provider_costs(
     else:
         dominant_unit = CostUnit.UNKNOWN.value
 
+    total_tokens, tokens_per_attempt, tokens_per_verified, cached_share = _summarize_token_burn(
+        task_cost_records, usages
+    )
     return ProviderCostSummary(
         total_attempts=total_attempts,
         usage_available_attempts=usage_avail,
@@ -285,6 +339,10 @@ def _summarize_provider_costs(
         cost_per_verified_delivery_credits=_safe_avg(total_credits, credit_verified),
         spend_by_stage_usd=_stage_spend(usd_rows, "billed_usd"),
         spend_by_stage_credits=_stage_spend(credit_rows, "estimated_credits"),
+        total_tokens=total_tokens,
+        tokens_per_attempted_task=tokens_per_attempt,
+        tokens_per_verified_delivery=tokens_per_verified,
+        cached_input_share=cached_share,
     )
 
 

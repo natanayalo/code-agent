@@ -5,12 +5,8 @@ import { api } from '../services/api';
 import type {
   ConfidenceInterval,
   ReliabilityComparison,
-  ReliabilitySnapshot,
   WorkerWindowMetrics,
 } from '../types/workerReliability';
-
-type SnapshotWithPolicy = ReliabilitySnapshot & { policy_version?: string };
-type CostWithPricing = WorkerWindowMetrics['cost'] & { pricing_versions?: string[] };
 
 const FAST_POLL_INTERVAL_MS = 2500;
 const DEFAULT_POLL_INTERVAL_MS = 60_000;
@@ -20,6 +16,12 @@ const percent = (value: number) => `${(value * 100).toFixed(1)}%`;
 const duration = (value: number | null) => value === null ? 'Unavailable' : `${value.toFixed(1)} s`;
 const usd = (value: number | null) => value === null ? 'Unavailable' : `$${value.toFixed(2)}`;
 const credits = (value: number | null) => value === null ? 'Unavailable' : `${value.toFixed(2)} credits`;
+const tokens = (value: number | null | undefined) => {
+  if (value === null || value === undefined) return 'Unavailable';
+  if (value >= 1_000_000) return `${(value / 1_000_000).toFixed(2)}M`;
+  if (value >= 1_000) return `${(value / 1_000).toFixed(1)}k`;
+  return `${Math.round(value)}`;
+};
 const humanize = (value: string) => value.replaceAll('_', ' ');
 const costReasons: Record<string, string> = {
   insufficient_cost_coverage: 'Each worker needs at least 90% cost coverage.',
@@ -64,7 +66,7 @@ function Comparison({ comparison }: { comparison: ReliabilityComparison }) {
 }
 
 function OperationalWorker({ name, metrics }: { name: string; metrics: WorkerWindowMetrics }) {
-  const cost = metrics.cost as CostWithPricing;
+  const { cost } = metrics;
   const pricingVersions = cost.pricing_versions ?? [];
   return (
     <div className="metric-detail-card card">
@@ -78,6 +80,13 @@ function OperationalWorker({ name, metrics }: { name: string; metrics: WorkerWin
         <dt>Intervention rate</dt><dd>{percent(metrics.intervention_rate)}</dd>
         <dt>Median and p90 latency</dt><dd>{duration(metrics.median_latency_seconds)} / {duration(metrics.p90_latency_seconds)}</dd>
         <dt>Cost coverage</dt><dd>{percent(cost.cost_coverage_rate)} · {cost.unknown_cost_count} unknown</dd>
+        <dt>Tokens per attempt / verified delivery</dt>
+        <dd>
+          {tokens(cost.tokens_per_attempted_task)} / {tokens(cost.tokens_per_verified_delivery)}
+          {cost.cached_input_share !== null && cost.cached_input_share !== undefined
+            ? ` · ${percent(cost.cached_input_share)} cached`
+            : ''}
+        </dd>
         <dt>Billed USD per attempt / verified delivery</dt>
         <dd>{usd(cost.cost_per_attempted_task_usd)} / {usd(cost.cost_per_verified_delivery_usd)}</dd>
         <dt>Estimated credits per attempt / verified delivery</dt>
@@ -126,7 +135,7 @@ export function WorkerReliabilitySection({ snapshotId }: { snapshotId?: string }
     },
   });
   const query = snapshotId ? pinned : latest;
-  const snapshot = (snapshotId ? pinned.data : latest.data?.latest_good) as SnapshotWithPolicy | null | undefined;
+  const snapshot = snapshotId ? pinned.data : latest.data?.latest_good;
   const recent = snapshotId ? pinned.data : latest.data?.latest_refresh;
   const isAwaitingRefresh = requestedAfter !== null && requestedAfter === (recent?.computed_at ?? '');
   useEffect(() => {

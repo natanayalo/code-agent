@@ -6,11 +6,6 @@ import { api } from '../services/api';
 import type { ReliabilitySnapshot, WorkerWindowMetrics } from '../types/workerReliability';
 import { WorkerReliabilitySection } from './WorkerReliabilitySection';
 
-type WorkerWithPricing = WorkerWindowMetrics & {
-  cost: WorkerWindowMetrics['cost'] & { pricing_versions?: string[] };
-};
-type SnapshotWithPolicy = ReliabilitySnapshot & { policy_version?: string };
-
 vi.mock('../services/api', () => ({
   api: {
     getWorkerReliability: vi.fn(),
@@ -19,7 +14,7 @@ vi.mock('../services/api', () => ({
   },
 }));
 
-const worker: WorkerWithPricing = {
+const worker: WorkerWindowMetrics = {
   attempted_tasks: 10,
   verified_delivery_rate: 0.6,
   workflow_completion_rate: 0.9,
@@ -37,9 +32,12 @@ const worker: WorkerWithPricing = {
     cost_per_attempted_task_credits: 1,
     cost_per_verified_delivery_credits: 2,
     pricing_versions: ['pricing-v1', 'pricing-v2'],
+    tokens_per_attempted_task: 12400,
+    tokens_per_verified_delivery: 24800,
+    cached_input_share: 0.425,
   },
 };
-const snapshot: SnapshotWithPolicy = {
+const snapshot: ReliabilitySnapshot = {
   snapshot_id: 'snapshot-1',
   comparison_version: 'cohort-1',
   policy_version: 'worker-reliability-policy-v1',
@@ -92,6 +90,7 @@ describe('WorkerReliabilitySection', () => {
     expect(screen.getByText(/Policy worker-reliability-policy-v1/)).toBeVisible();
     expect(screen.getByText(/Cohort cohort-1/)).toBeVisible();
     expect(screen.getByText(/1\.00 credits \/ 2\.00 credits · Pricing pricing-v1, pricing-v2/)).toBeVisible();
+    expect(screen.getByText(/12\.4k \/ 24\.8k · 42\.5% cached/)).toBeVisible();
     expect(screen.getByText('80.0% · 2 unknown')).toBeVisible();
     expect(screen.getByText(/10.0 pp \(CI -5.0 pp to 20.0 pp\)/)).toBeVisible();
     expect(screen.getByText(/Each worker needs at least 90%/)).toBeVisible();

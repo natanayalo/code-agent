@@ -679,7 +679,7 @@ Checks:
 ### Antigravity (`agy`) specific issues
 
 **Default model**
-Native Antigravity tasks default to `gemini-3.8-flash` with medium effort. The
+Native Antigravity tasks default to `gemini-helium` with medium effort. The
 currently available model slugs are documented in `.env.example`; model slugs
 with an effort suffix can also be passed directly. To override the default,
 first run `agy models` through the trusted enrollment container and set

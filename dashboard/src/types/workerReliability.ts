@@ -1,10 +1,15 @@
 interface OperationalCost {
   cost_coverage_rate: number;
   unknown_cost_count: number;
+  pricing_versions?: string[];
   cost_per_attempted_task_usd: number | null;
   cost_per_verified_delivery_usd: number | null;
   cost_per_attempted_task_credits: number | null;
   cost_per_verified_delivery_credits: number | null;
+  total_tokens?: number | null;
+  tokens_per_attempted_task?: number | null;
+  tokens_per_verified_delivery?: number | null;
+  cached_input_share?: number | null;
 }
 
 export interface WorkerWindowMetrics {
@@ -49,6 +54,7 @@ export interface ReliabilityComparison {
 export interface ReliabilitySnapshot {
   snapshot_id: string;
   comparison_version: string;
+  policy_version?: string;
   status: string;
   computed_at: string;
   error_message: string | null;

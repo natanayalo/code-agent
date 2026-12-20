@@ -18,7 +18,7 @@ from workers.base import (
 DEFAULT_CODEX_MODEL: Final[str] = "gpt-6-luna"
 DEFAULT_CODEX_REASONING_EFFORT: Final[str] = "high"
 
-DEFAULT_ANTIGRAVITY_MODEL: Final[str] = "gemini-3.8-flash"
+DEFAULT_ANTIGRAVITY_MODEL: Final[str] = "gemini-helium"
 DEFAULT_ANTIGRAVITY_REASONING_EFFORT: Final[str] = "medium"
 
 CODEX_MODEL_ENV_VAR: Final[str] = "CODE_AGENT_CODEX_MODEL"
@@ -42,10 +42,10 @@ CODEX_STAGE_REASONING_EFFORT_ENV_VARS: Final[dict[CodexStage, str]] = {
 ANTIGRAVITY_MODEL_ENV_VAR: Final[str] = "CODE_AGENT_ANTIGRAVITY_MODEL"
 ANTIGRAVITY_REASONING_EFFORT_ENV_VAR: Final[str] = "CODE_AGENT_ANTIGRAVITY_REASONING_EFFORT"
 
-ANTIGRAVITY_REASONING_EFFORTS: Final[frozenset[str]] = frozenset({"low", "medium", "high"})
+ANTIGRAVITY_REASONING_EFFORTS: Final[frozenset[str]] = frozenset({"low", "medium", "high", "xhigh"})
 
 _EFFORT_SLUG_SUFFIX_PATTERN: Final[re.Pattern[str]] = re.compile(
-    r"^(?P<base>.+)-(?P<effort>low|medium|high)$", re.IGNORECASE
+    r"^(?P<base>.+)-(?P<effort>low|medium|high|xhigh)$", re.IGNORECASE
 )
 
 
@@ -94,8 +94,8 @@ def parse_antigravity_model_slug(raw_model: str) -> tuple[str, str | None]:
     """Decompose an Antigravity model slug into base family and embedded effort if present.
 
     Example:
-        `gemini-3.8-flash-medium` -> (`gemini-3.8-flash`, `medium`)
-        `gemini-3.8-flash` -> (`gemini-3.8-flash`, None)
+        `gemini-helium-medium` -> (`gemini-helium`, `medium`)
+        `gemini-helium` -> (`gemini-helium`, None)
         `auto-gemini-2.5` -> (`auto-gemini-2.5`, None)
     """
     cleaned = raw_model.strip()
@@ -374,7 +374,7 @@ def resolve_antigravity_model_config(
     """Resolve Antigravity model and effort following strict precedence:
 
     task constraint > manifest profile > adapter/env > provider default.
-    Normalizes compound slugs (e.g. `gemini-3.8-flash-medium` -> `gemini-3.8-flash` + `medium`)
+    Normalizes compound slugs (e.g. `gemini-helium-medium` -> `gemini-helium` + `medium`)
     and enforces precedence-aware conflict resolution.
     """
     constraints = dict(task_constraints or {})

@@ -143,3 +143,113 @@ def test_evaluate_answer_invokes_reviewer_when_file_and_symbol_are_cited(answer)
     passed, exclusion = runner._evaluate_answer(manifest.cases[0], answer)
     assert (passed, exclusion) == (True, None)
     reviewer.review_blinded_answer.assert_called_once()
+
+
+def _same_provider_manifest(
+    *,
+    worker: str,
+    profile: str,
+    baseline_model: str,
+    baseline_effort: str,
+    candidate_model: str,
+    candidate_effort: str,
+) -> InvestigationManifest:
+    base = _manifest().model_dump(mode="python")
+    base.update(
+        {
+            "baseline_worker": worker,
+            "candidate_worker": worker,
+            "baseline_profile": profile,
+            "candidate_profile": profile,
+            "baseline_model": baseline_model,
+            "baseline_reasoning_effort": baseline_effort,
+            "candidate_model": candidate_model,
+            "candidate_reasoning_effort": candidate_effort,
+        }
+    )
+    return InvestigationManifest.model_validate(base)
+
+
+def test_same_provider_manifest_rejects_identical_arms_and_missing_models():
+    with pytest.raises(ValueError, match="explicit baseline_model and candidate_model"):
+        base = _manifest().model_dump(mode="python")
+        base.update({"baseline_worker": "codex", "candidate_worker": "codex"})
+        InvestigationManifest.model_validate(base)
+
+    with pytest.raises(ValueError, match="must differ in model or reasoning effort"):
+        _same_provider_manifest(
+            worker="antigravity",
+            profile="antigravity-native-executor-read-only",
+            baseline_model="gemini-helium",
+            baseline_effort="medium",
+            candidate_model="gemini-helium",
+            candidate_effort="medium",
+        )
+
+
+def test_same_provider_policy_submission_and_blinding():
+    manifest = _same_provider_manifest(
+        worker="codex",
+        profile="codex-native-executor-read-only",
+        baseline_model="gpt-6-luna",
+        baseline_effort="high",
+        candidate_model="gpt-6.2-sol",
+        candidate_effort="medium",
+    )
+    policy = manifest.policy()
+    cross_policy = _manifest().policy()
+    assert policy.comparison_version != cross_policy.comparison_version
+    assert policy.expected_stage_configs_for_arm("baseline")["investigation"].model == "gpt-6-luna"
+    assert (
+        policy.expected_stage_configs_for_arm("candidate")["investigation"].model == "gpt-6.2-sol"
+    )
+
+    captured: list[dict] = []
+    runner, reviewer = _runner_with_mock_reviewer(manifest)
+    runner.client = MagicMock()
+    runner.sessions = MagicMock()
+    fake_task = MagicMock(constraints={"traffic_source": "benchmark"})
+    runner.sessions.return_value.__enter__.return_value.get.return_value = fake_task
+
+    def fake_post(_path: str, *, json: dict) -> MagicMock:
+        captured.append(json)
+        resp = MagicMock()
+        resp.json.return_value = {
+            "task_id": f"task-{len(captured)}",
+            "session_id": f"sess-{len(captured)}",
+            "status": "completed",
+            "task_text": manifest.cases[0].prompt,
+            "created_at": "2026-12-20T00:00:00Z",
+            "updated_at": "2026-12-20T00:00:00Z",
+        }
+        return resp
+
+    runner.client.post.side_effect = fake_post
+    runner._submit(
+        manifest.cases[0],
+        "baseline",
+        "codex",
+        manifest.baseline_profile,
+        policy.baseline_identity_override,
+    )
+    runner._submit(
+        manifest.cases[0],
+        "candidate",
+        "codex",
+        manifest.candidate_profile,
+        policy.candidate_identity_override,
+    )
+    assert captured[0]["constraints"]["codex_model"] == "gpt-6-luna"
+    assert captured[0]["constraints"]["codex_reasoning_effort"] == "high"
+    assert captured[1]["constraints"]["codex_model"] == "gpt-6.2-sol"
+    assert captured[1]["constraints"]["codex_reasoning_effort"] == "medium"
+    assert (
+        captured[0]["session"]["external_thread_id"] != captured[1]["session"]["external_thread_id"]
+    )
+
+    answer = "In fixture/cache.py, delete skips invalidation (compared gpt-6-luna vs gpt-6.2-sol)."
+    passed, _ = runner._evaluate_answer(manifest.cases[0], answer)
+    assert passed is True
+    sent_payload = reviewer.review_blinded_answer.call_args.args[0]
+    assert "gpt-6-luna" not in sent_payload
+    assert "gpt-6.2-sol" not in sent_payload

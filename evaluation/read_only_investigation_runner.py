@@ -9,6 +9,7 @@ import subprocess
 import time
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Literal
 from urllib.parse import urlparse
 
 import httpx
@@ -22,6 +23,7 @@ from evaluation.m29_mutation_dispatcher import DisposableDbMemoryIsolationManage
 from evaluation.m29_mutation_isolation import compute_memory_context_hash
 from evaluation.m29_mutation_reviewer_client import OpenRouterNeutralReviewerClient
 from evaluation.provider_reliability_identity import resolve_stage_execution_identities
+from evaluation.provider_reliability_models import ExecutionIdentity
 from evaluation.read_only_investigation_contract import (
     RUBRIC_SYSTEM_PROMPT,
     BenchmarkPublication,
@@ -135,7 +137,25 @@ class DisposableInvestigationRunner:
                 raise ValueError("The dedicated database contains live or outstanding tasks.")
         return compute_memory_context_hash(self.memory.load_memory_context())
 
-    def _submit(self, case: InvestigationCase, provider: str, profile: str) -> TaskSnapshot:
+    def _submit(
+        self,
+        case: InvestigationCase,
+        arm: Literal["baseline", "candidate"],
+        provider: str,
+        profile: str,
+        identity_override: ExecutionIdentity | None = None,
+    ) -> TaskSnapshot:
+        constraints: dict[str, object] = {
+            "read_only": True,
+            "delivery_mode": "summary",
+            "traffic_source": TrafficSource.BENCHMARK.value,
+            "exclude_from_provider_reliability": True,
+            "enable_independent_verifier": False,
+        }
+        if identity_override is not None:
+            constraints[f"{provider}_model"] = identity_override.model
+            if identity_override.reasoning_effort is not None:
+                constraints[f"{provider}_reasoning_effort"] = identity_override.reasoning_effort
         response = self.client.post(
             "/tasks",
             json={
@@ -144,13 +164,7 @@ class DisposableInvestigationRunner:
                 "branch": self.manifest.fixture_ref,
                 "worker_override": provider,
                 "worker_profile_override": profile,
-                "constraints": {
-                    "read_only": True,
-                    "delivery_mode": "summary",
-                    "traffic_source": TrafficSource.BENCHMARK.value,
-                    "exclude_from_provider_reliability": True,
-                    "enable_independent_verifier": False,
-                },
+                "constraints": constraints,
                 "budget": {
                     "worker_timeout_seconds": self.manifest.timeout_seconds,
                     "orchestrator_timeout_seconds": self.manifest.timeout_seconds + 60,
@@ -159,7 +173,7 @@ class DisposableInvestigationRunner:
                     "channel": "http",
                     "external_user_id": "benchmark:worker-reliability",
                     "external_thread_id": f"{self.policy.comparison_version}:{case.case_id}:"
-                    f"{provider}",
+                    f"{arm}:{provider}",
                 },
             },
         )
@@ -222,6 +236,12 @@ class DisposableInvestigationRunner:
             for identity in stages.values()
             if identity.model
         )
+        for override in (
+            self.policy.baseline_identity_override,
+            self.policy.candidate_identity_override,
+        ):
+            if override is not None and override.model:
+                identities.add(override.model)
         for identity in sorted(identities, key=len, reverse=True):
             answer = re.sub(
                 rf"(?<![\w-]){re.escape(identity)}(?![\w-])",
@@ -243,11 +263,22 @@ class DisposableInvestigationRunner:
             return False, "evaluator_unavailable"
         return outcome.passed, None
 
-    def _run_arm(self, case: InvestigationCase, provider: str, profile: str) -> ArmResult:
+    def _run_arm(
+        self,
+        case: InvestigationCase,
+        arm: Literal["baseline", "candidate"],
+        provider: str,
+        profile: str,
+    ) -> ArmResult:
         if not profile.endswith("-read-only"):
             raise ValueError("Benchmark candidates must use dedicated read-only worker profiles.")
+        override = (
+            self.policy.baseline_identity_override
+            if arm == "baseline"
+            else self.policy.candidate_identity_override
+        )
         start = time.monotonic()
-        snapshot = self._wait_for_terminal(self._submit(case, provider, profile))
+        snapshot = self._wait_for_terminal(self._submit(case, arm, provider, profile, override))
         if snapshot.pending_interactions:
             raise RuntimeError("Benchmark task unexpectedly requested operator interaction.")
         with self.sessions() as session:
@@ -264,7 +295,7 @@ class DisposableInvestigationRunner:
             )
             identity = resolve_stage_execution_identities(
                 attempts,
-                expected_stage_configs=self.policy.expected_stage_configs_for_provider(provider),
+                expected_stage_configs=self.policy.expected_stage_configs_for_arm(arm),
             )
             cost, unit, observed = _arm_accounting(attempts, self.policy)
             main = identity.stage_identities.get(CanonicalStage.INVESTIGATION.value)
@@ -307,13 +338,13 @@ class DisposableInvestigationRunner:
                     )
                 )
                 continue
-            arms = [
+            arms: list[tuple[Literal["baseline", "candidate"], str, str]] = [
                 ("baseline", self.policy.baseline_worker, self.manifest.baseline_profile),
                 ("candidate", self.policy.candidate_worker, self.manifest.candidate_profile),
             ]
             exclusion: Exclusion | None = None
-            for name, provider, profile in arms if index % 2 == 0 else reversed(arms):
-                result = self._run_arm(case, provider, profile)
+            for name, provider, profile in arms if index % 2 == 0 else list(reversed(arms)):
+                result = self._run_arm(case, name, provider, profile)
                 self.memory.discard_case_memory_writes()
                 if compute_memory_context_hash(self.memory.load_memory_context()) != baseline_hash:
                     raise RuntimeError("Disposable memory diverged from the frozen baseline.")
