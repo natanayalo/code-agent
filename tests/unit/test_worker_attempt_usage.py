@@ -5,6 +5,7 @@ from __future__ import annotations
 import subprocess
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 from unittest.mock import patch
 
 import pytest
@@ -21,10 +22,12 @@ from db.enums import (
     WorkerRuntimeMode,
 )
 from db.models import Session as ConversationSession
-from db.models import Task, User
+from db.models import Task, User, WorkerRun
 from db.worker_reliability_models import WorkerAttemptUsage
 from evaluation.provider_reliability_identity import resolve_stage_execution_identities
 from evaluation.provider_reliability_models import ExecutionIdentity
+from evaluation.worker_reliability_aggregator import aggregate_operational_window
+from evaluation.worker_reliability_policy import build_default_stage_configs
 from orchestrator.execution import TaskExecutionService
 from orchestrator.execution_outcome_service import _persist_execution_outcome
 from orchestrator.nodes.verification import build_verify_result_node
@@ -431,3 +434,235 @@ def test_resolve_stage_execution_identities_allows_valid_multistage_codex() -> N
     res_mismatch = resolve_stage_execution_identities(mismatch, expected_stage_configs=expected)
     assert res_mismatch.status == "execution_identity_mismatch"
     assert res_mismatch.mismatched_stages == ("coding",)
+
+
+def test_build_default_stage_configs_resolves_codex_verification_from_review_env() -> None:
+    """Verification stage identity resolves via review env vars, not investigation env vars."""
+    configs = build_default_stage_configs(
+        env={
+            "CODE_AGENT_CODEX_INVESTIGATION_MODEL": "inv-model",
+            "CODE_AGENT_CODEX_INVESTIGATION_REASONING_EFFORT": "low",
+            "CODE_AGENT_CODEX_REVIEW_MODEL": "rev-model",
+            "CODE_AGENT_CODEX_REVIEW_REASONING_EFFORT": "high",
+        }
+    )
+    codex = configs["codex"]
+    assert codex[CanonicalStage.INVESTIGATION.value].model == "inv-model"
+    assert codex[CanonicalStage.INVESTIGATION.value].reasoning_effort == "low"
+    assert codex[CanonicalStage.VERIFICATION.value].model == "rev-model"
+    assert codex[CanonicalStage.VERIFICATION.value].reasoning_effort == "high"
+    assert codex[CanonicalStage.REVIEW.value].model == "rev-model"
+    assert codex[CanonicalStage.REVIEW.value].reasoning_effort == "high"
+
+
+def test_operational_aggregator_excludes_legacy_tasks_from_cost_denominator(
+    tmp_path: Path,
+) -> None:
+    """Legacy incomplete-usage tasks must not dilute per-task credit cost averages."""
+    factory = _sqlite_session_factory(tmp_path)
+    now = datetime(2026, 12, 18, 12, 0, tzinfo=UTC)
+
+    with factory() as session:
+        user = User(id="u-agg", external_user_id="http:uagg", display_name="Agg Tester")
+        conv = ConversationSession(
+            id="s-agg",
+            user_id="u-agg",
+            channel="http",
+            external_thread_id="t-agg",
+            status="active",
+        )
+        session.add_all([user, conv])
+        session.flush()
+
+        for i in range(90):
+            session.add(
+                Task(
+                    id=f"legacy-{i}",
+                    session_id="s-agg",
+                    repo_url="https://example.com/repo.git",
+                    branch="master",
+                    task_text="Legacy task",
+                    status=TaskStatus.COMPLETED,
+                    chosen_worker="codex",
+                    orchestration_runtime=OrchestrationRuntime.TEMPORAL,
+                    created_at=now,
+                    updated_at=now,
+                )
+            )
+        for i in range(10):
+            task_id = f"priced-{i}"
+            session.add(
+                Task(
+                    id=task_id,
+                    session_id="s-agg",
+                    repo_url="https://example.com/repo.git",
+                    branch="master",
+                    task_text="Priced task",
+                    status=TaskStatus.COMPLETED,
+                    chosen_worker="codex",
+                    orchestration_runtime=OrchestrationRuntime.TEMPORAL,
+                    task_spec={"verification_commands": ["pytest"]},
+                    created_at=now,
+                    updated_at=now,
+                )
+            )
+            session.add(
+                WorkerAttemptUsage(
+                    attempt_id=f"att-priced-{i}",
+                    task_id=task_id,
+                    worker_type="codex",
+                    stage=CanonicalStage.CODING,
+                    traffic_source=TrafficSource.LIVE,
+                    usage_available=True,
+                    cost_unit=CostUnit.STANDARD_CREDITS,
+                    pricing_version=CODEX_PRICING_VERSION,
+                    estimated_credits=1.0,
+                )
+            )
+        session.commit()
+
+        report = aggregate_operational_window(session, window_days=30, as_of=now)
+
+    codex = report.providers["codex"]
+    assert codex.attempted_tasks == 100
+    assert codex.legacy_incomplete_usage_tasks == 90
+    assert codex.cost.unknown_cost_count == 90
+    assert codex.cost.priced_cost_attempts == 10
+    assert codex.cost.cost_coverage_rate == pytest.approx(0.1)
+    assert codex.cost.total_estimated_credits == pytest.approx(10.0)
+    assert codex.cost.cost_per_attempted_task_credits == pytest.approx(1.0)
+
+
+def _seed_task_with_usage(
+    session: Any,
+    *,
+    task_id: str,
+    session_id: str,
+    now: datetime,
+    status: TaskStatus,
+    constraints: dict[str, Any] | None = None,
+    verified: bool = False,
+    usages: list[WorkerAttemptUsage] | None = None,
+) -> None:
+    session.add(
+        Task(
+            id=task_id,
+            session_id=session_id,
+            repo_url="https://example.com/repo.git",
+            branch="master",
+            task_text=task_id,
+            status=status,
+            chosen_worker="codex",
+            orchestration_runtime=OrchestrationRuntime.TEMPORAL,
+            constraints=constraints or {},
+            created_at=now,
+            updated_at=now,
+        )
+    )
+    if verified:
+        session.add(
+            WorkerRun(
+                id=f"run-{task_id}",
+                task_id=task_id,
+                worker_type="codex",
+                status="success",
+                summary="Passed",
+                verifier_outcome={"acceptance_verified": True},
+                started_at=now,
+                finished_at=now,
+            )
+        )
+    if usages:
+        session.add_all(usages)
+
+
+def _credit_usage(
+    attempt_id: str,
+    task_id: str,
+    credits: float | None,
+    *,
+    stage: CanonicalStage = CanonicalStage.CODING,
+) -> WorkerAttemptUsage:
+    priced = credits is not None
+    return WorkerAttemptUsage(
+        attempt_id=attempt_id,
+        task_id=task_id,
+        worker_type="codex",
+        stage=stage,
+        traffic_source=TrafficSource.LIVE,
+        usage_available=priced,
+        cost_unit=CostUnit.STANDARD_CREDITS if priced else CostUnit.UNKNOWN,
+        pricing_version=CODEX_PRICING_VERSION if priced else None,
+        estimated_credits=credits,
+    )
+
+
+def test_operational_aggregator_includes_failed_attempt_spend_in_verified_delivery_cost(
+    tmp_path: Path,
+) -> None:
+    """Failed priced tasks remain in verified-delivery numerator; partial tasks stay excluded."""
+    factory = _sqlite_session_factory(tmp_path)
+    now = datetime(2026, 12, 18, 12, 0, tzinfo=UTC)
+
+    with factory() as session:
+        session.add_all(
+            [
+                User(id="u-fail", external_user_id="http:ufail", display_name="Fail Tester"),
+                ConversationSession(
+                    id="s-fail",
+                    user_id="u-fail",
+                    channel="http",
+                    external_thread_id="t-fail",
+                    status="active",
+                ),
+            ]
+        )
+        session.flush()
+        _seed_task_with_usage(
+            session,
+            task_id="ok-priced",
+            session_id="s-fail",
+            now=now,
+            status=TaskStatus.COMPLETED,
+            constraints={"verification_commands": ["pytest"]},
+            verified=True,
+            usages=[_credit_usage("att-ok-1", "ok-priced", 2.0)],
+        )
+        _seed_task_with_usage(
+            session,
+            task_id="fail-priced",
+            session_id="s-fail",
+            now=now,
+            status=TaskStatus.FAILED,
+            usages=[_credit_usage("att-fail-1", "fail-priced", 3.0)],
+        )
+        _seed_task_with_usage(
+            session,
+            task_id="legacy-1",
+            session_id="s-fail",
+            now=now,
+            status=TaskStatus.COMPLETED,
+        )
+        _seed_task_with_usage(
+            session,
+            task_id="partial-1",
+            session_id="s-fail",
+            now=now,
+            status=TaskStatus.COMPLETED,
+            usages=[
+                _credit_usage("att-partial-1", "partial-1", 10.0),
+                _credit_usage("att-partial-2", "partial-1", None, stage=CanonicalStage.REVIEW),
+            ],
+        )
+        session.commit()
+        report = aggregate_operational_window(session, window_days=30, as_of=now)
+
+    codex = report.providers["codex"]
+    assert codex.attempted_tasks == 4
+    assert codex.verified_delivery_count == 1
+    assert codex.legacy_incomplete_usage_tasks == 1
+    assert codex.cost.unknown_cost_count == 2
+    assert codex.cost.total_estimated_credits == pytest.approx(5.0)
+    assert codex.cost.cost_per_attempted_task_credits == pytest.approx(2.5)
+    assert codex.cost.cost_per_verified_delivery_credits == pytest.approx(5.0)
+    assert codex.cost.spend_by_stage_credits == {"coding": 5.0}

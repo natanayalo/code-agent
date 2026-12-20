@@ -4,6 +4,7 @@ import hashlib
 from datetime import UTC, datetime, timedelta
 
 import pytest
+from pydantic import ValidationError
 from sqlalchemy import func, select
 
 from apps.api.config import SystemConfig
@@ -168,3 +169,151 @@ def test_evidence_to_record_only_decision(client, session_factory, decision):
     with session_scope(session_factory) as session:
         assert session.scalar(select(func.count()).select_from(Task)) == 4
     assert len(client.get("/proposals?proposal_type=worker_reliability").json()) == 1
+
+
+def _seed_ready_snapshot(client, session_factory):
+    service = client.app.state.task_service
+    policy = WorkerReliabilityPolicy(thresholds=ReliabilityThresholds(bootstrap_resamples=100))
+    config = _review_config(service)
+    with session_scope(session_factory) as session:
+        _publish(session, policy)
+    snapshot_id = refresh_worker_reliability(service, policy, as_of=datetime.now(UTC))
+    assert snapshot_id is not None
+    return service, policy, config, snapshot_id
+
+
+def test_submission_error_marks_review_failed_and_respects_max_retries(
+    client, session_factory, monkeypatch
+):
+    service, policy, config, snapshot_id = _seed_ready_snapshot(client, session_factory)
+    calls = 0
+
+    def fail_submit(*args, **kwargs):
+        nonlocal calls
+        calls += 1
+        raise RuntimeError("submission backend unavailable")
+
+    monkeypatch.setattr(service, "create_task_outcome", fail_submit)
+
+    for expected_retry in (0, 1, 2):
+        assert not advance_reliability_review(service, config, snapshot_id)
+        with session_scope(session_factory) as session:
+            review = WorkerReliabilityRepository(session).get_review_for_cohort(
+                policy.comparison_version, 40
+            )
+            assert review is not None
+            assert review.status == "failed"
+            assert review.retry_count == expected_retry
+            assert review.last_error == "submission backend unavailable"
+
+    assert not advance_reliability_review(service, config, snapshot_id)
+    assert calls == 3
+    with session_scope(session_factory) as session:
+        review = WorkerReliabilityRepository(session).get_review_for_cohort(
+            policy.comparison_version, 40
+        )
+        assert review is not None
+        assert review.status == "failed"
+        assert review.retry_count == 2
+
+
+def test_fenced_json_summary_creates_proposal(client, session_factory):
+    service, policy, config, snapshot_id = _seed_ready_snapshot(client, session_factory)
+    assert advance_reliability_review(service, config, snapshot_id)
+    with session_scope(session_factory) as session:
+        review = WorkerReliabilityRepository(session).get_review_for_cohort(
+            policy.comparison_version, 40
+        )
+        task = session.get(Task, review.task_id)
+        task.status = TaskStatus.COMPLETED
+        recommendation = WorkerReliabilityRecommendation(
+            snapshot_id=snapshot_id,
+            recommendation="adopt_candidate",
+            rationale="Verified delivery improved clearly.",
+            limitations=["Cost coverage is incomplete."],
+        )
+        session.add(
+            WorkerRun(
+                task_id=task.id,
+                worker_type=WorkerType.CODEX,
+                status=WorkerRunStatus.SUCCESS,
+                started_at=datetime.now(UTC),
+                summary=f"```json\n{recommendation.model_dump_json()}\n```",
+            )
+        )
+
+    assert not advance_reliability_review(service, config, snapshot_id)
+    with session_scope(session_factory) as session:
+        review = WorkerReliabilityRepository(session).get_review_for_cohort(
+            policy.comparison_version, 40
+        )
+        assert review is not None and review.status == "completed"
+    proposals = client.get("/proposals?proposal_type=worker_reliability").json()
+    assert len(proposals) == 1
+    assert proposals[0]["metadata_payload"]["snapshot_id"] == snapshot_id
+
+
+@pytest.mark.parametrize(
+    "bad_summary",
+    [
+        "not valid json at all",
+        '{"snapshot_id": "00000000-0000-0000-0000-000000000000", '
+        '"recommendation": "adopt_candidate", "rationale": "x", "limitations": []}',
+    ],
+)
+def test_invalid_or_empty_limitations_review_transitions_to_failed_and_retries(
+    client, session_factory, bad_summary
+):
+    service, policy, config, snapshot_id = _seed_ready_snapshot(client, session_factory)
+    assert advance_reliability_review(service, config, snapshot_id)
+    with session_scope(session_factory) as session:
+        review = WorkerReliabilityRepository(session).get_review_for_cohort(
+            policy.comparison_version, 40
+        )
+        task = session.get(Task, review.task_id)
+        task.status = TaskStatus.COMPLETED
+        session.add(
+            WorkerRun(
+                task_id=task.id,
+                worker_type=WorkerType.CODEX,
+                status=WorkerRunStatus.SUCCESS,
+                started_at=datetime.now(UTC),
+                summary=bad_summary,
+            )
+        )
+
+    assert not advance_reliability_review(service, config, snapshot_id)
+    with session_scope(session_factory) as session:
+        review = WorkerReliabilityRepository(session).get_review_for_cohort(
+            policy.comparison_version, 40
+        )
+        assert review is not None
+        assert review.status == "failed"
+        assert review.retry_count == 0
+
+    assert advance_reliability_review(service, config, snapshot_id)
+    with session_scope(session_factory) as session:
+        review = WorkerReliabilityRepository(session).get_review_for_cohort(
+            policy.comparison_version, 40
+        )
+        assert review is not None
+        assert review.status == "submitted"
+        assert review.retry_count == 1
+        _finish_review(session, policy, snapshot_id)
+
+    assert not advance_reliability_review(service, config, snapshot_id)
+    with session_scope(session_factory) as session:
+        review = WorkerReliabilityRepository(session).get_review_for_cohort(
+            policy.comparison_version, 40
+        )
+        assert review is not None and review.status == "completed"
+
+
+def test_recommendation_rejects_empty_limitations():
+    with pytest.raises(ValidationError):
+        WorkerReliabilityRecommendation(
+            snapshot_id="a" * 36,
+            recommendation="adopt_candidate",
+            rationale="Improved delivery.",
+            limitations=[],
+        )

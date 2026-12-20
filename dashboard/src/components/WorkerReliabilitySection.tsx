@@ -1,12 +1,20 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import { api } from '../services/api';
 import type {
   ConfidenceInterval,
   ReliabilityComparison,
+  ReliabilitySnapshot,
   WorkerWindowMetrics,
 } from '../types/workerReliability';
+
+type SnapshotWithPolicy = ReliabilitySnapshot & { policy_version?: string };
+type CostWithPricing = WorkerWindowMetrics['cost'] & { pricing_versions?: string[] };
+
+const FAST_POLL_INTERVAL_MS = 2500;
+const DEFAULT_POLL_INTERVAL_MS = 60_000;
+const REFRESH_TIMEOUT_MS = 90_000;
 
 const percent = (value: number) => `${(value * 100).toFixed(1)}%`;
 const duration = (value: number | null) => value === null ? 'Unavailable' : `${value.toFixed(1)} s`;
@@ -56,7 +64,8 @@ function Comparison({ comparison }: { comparison: ReliabilityComparison }) {
 }
 
 function OperationalWorker({ name, metrics }: { name: string; metrics: WorkerWindowMetrics }) {
-  const { cost } = metrics;
+  const cost = metrics.cost as CostWithPricing;
+  const pricingVersions = cost.pricing_versions ?? [];
   return (
     <div className="metric-detail-card card">
       <h4>{name}</h4>
@@ -72,7 +81,10 @@ function OperationalWorker({ name, metrics }: { name: string; metrics: WorkerWin
         <dt>Billed USD per attempt / verified delivery</dt>
         <dd>{usd(cost.cost_per_attempted_task_usd)} / {usd(cost.cost_per_verified_delivery_usd)}</dd>
         <dt>Estimated credits per attempt / verified delivery</dt>
-        <dd>{credits(cost.cost_per_attempted_task_credits)} / {credits(cost.cost_per_verified_delivery_credits)}</dd>
+        <dd>
+          {credits(cost.cost_per_attempted_task_credits)} / {credits(cost.cost_per_verified_delivery_credits)}
+          {pricingVersions.length > 0 && ` · Pricing ${pricingVersions.join(', ')}`}
+        </dd>
         {Object.keys(metrics.failure_reasons).length > 0 && <><dt>Failure reasons</dt><dd>{counts(metrics.failure_reasons)}</dd></>}
       </dl>
     </div>
@@ -82,13 +94,21 @@ function OperationalWorker({ name, metrics }: { name: string; metrics: WorkerWin
 export function WorkerReliabilitySection({ snapshotId }: { snapshotId?: string }) {
   const [window, setWindow] = useState<'30d' | '90d'>('30d');
   const [requestedAfter, setRequestedAfter] = useState<string | null>(null);
+  const [requestedAtMs, setRequestedAtMs] = useState<number | null>(null);
+  const [refreshTimedOut, setRefreshTimedOut] = useState(false);
   const latest = useQuery({
     queryKey: ['worker-reliability'],
     queryFn: () => api.getWorkerReliability(),
     enabled: !snapshotId,
     refetchInterval: (query) => {
       const computed = query.state.data?.latest_refresh?.computed_at ?? '';
-      return requestedAfter !== null && computed === requestedAfter ? 2500 : 60000;
+      const waiting = requestedAfter !== null && computed === requestedAfter;
+      if (!waiting || requestedAtMs === null || refreshTimedOut) {
+        return DEFAULT_POLL_INTERVAL_MS;
+      }
+      return Date.now() - requestedAtMs < REFRESH_TIMEOUT_MS
+        ? FAST_POLL_INTERVAL_MS
+        : DEFAULT_POLL_INTERVAL_MS;
     },
   });
   const pinned = useQuery({
@@ -100,12 +120,23 @@ export function WorkerReliabilitySection({ snapshotId }: { snapshotId?: string }
     mutationFn: () => api.refreshWorkerReliability(),
     onSuccess: () => {
       setRequestedAfter(latest.data?.latest_refresh?.computed_at ?? '');
+      setRequestedAtMs(Date.now());
+      setRefreshTimedOut(false);
       void latest.refetch();
     },
   });
   const query = snapshotId ? pinned : latest;
-  const snapshot = snapshotId ? pinned.data : latest.data?.latest_good;
+  const snapshot = (snapshotId ? pinned.data : latest.data?.latest_good) as SnapshotWithPolicy | null | undefined;
   const recent = snapshotId ? pinned.data : latest.data?.latest_refresh;
+  const isAwaitingRefresh = requestedAfter !== null && requestedAfter === (recent?.computed_at ?? '');
+  useEffect(() => {
+    if (!isAwaitingRefresh || requestedAtMs === null) {
+      return;
+    }
+    const remaining = Math.max(0, REFRESH_TIMEOUT_MS - (Date.now() - requestedAtMs));
+    const timer = globalThis.setTimeout(() => setRefreshTimedOut(true), remaining);
+    return () => globalThis.clearTimeout(timer);
+  }, [isAwaitingRefresh, requestedAtMs]);
   const providers = snapshot?.payload.operational?.[window].providers ?? {};
   return (
     <section className="metric-detail-card card" aria-labelledby="worker-reliability-heading">
@@ -116,7 +147,13 @@ export function WorkerReliabilitySection({ snapshotId }: { snapshotId?: string }
         </button>
       )}
       {refresh.isError && <p role="alert">{refresh.error.message}</p>}
-      {requestedAfter !== null && requestedAfter === (recent?.computed_at ?? '') && <p role="status">Refresh requested.</p>}
+      {isAwaitingRefresh && (
+        <p role="status">
+          {refreshTimedOut
+            ? 'Refresh is taking longer than expected; click Refresh reliability to try again.'
+            : 'Refresh requested.'}
+        </p>
+      )}
       {recent?.status === 'failed' && <p role="alert">{recent.error_message ?? 'Reliability refresh failed.'}</p>}
       {snapshot && latest.data?.stale && <p role="status">Showing the last successful snapshot.</p>}
       {query.isPending && <p>Loading reliability metrics…</p>}
@@ -124,7 +161,11 @@ export function WorkerReliabilitySection({ snapshotId }: { snapshotId?: string }
       {!snapshot && !query.isPending && !query.isError && <p>No successful reliability refresh yet.</p>}
       {snapshot && (
         <>
-          <p>Snapshot from {new Date(snapshot.computed_at).toLocaleString()}</p>
+          <p>
+            Snapshot from {new Date(snapshot.computed_at).toLocaleString()}
+            {snapshot.policy_version && ` · Policy ${snapshot.policy_version}`}
+            {snapshot.comparison_version && ` · Cohort ${snapshot.comparison_version}`}
+          </p>
           <div role="group" aria-label="Live traffic window">
             <button aria-pressed={window === '30d'} onClick={() => setWindow('30d')}>30 days</button>
             <button aria-pressed={window === '90d'} onClick={() => setWindow('90d')}>90 days</button>

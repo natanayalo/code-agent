@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from typing import TYPE_CHECKING, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -23,6 +24,26 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 Decision = Literal["adopt_candidate", "retain_baseline"]
+_CODE_FENCE_RE = re.compile(r"```(?:json)?\s*(.*?)\s*```", flags=re.IGNORECASE | re.DOTALL)
+
+
+def _extract_json_object(raw: str) -> str:
+    """Strip optional markdown code fences and extract the JSON object payload."""
+    text = (raw or "").strip()
+    if not text:
+        return ""
+    fenced = re.fullmatch(r"```(?:json)?\s*(.*)\s*```", text, flags=re.IGNORECASE | re.DOTALL)
+    if fenced is not None:
+        text = fenced.group(1).strip()
+    else:
+        match = _CODE_FENCE_RE.search(text)
+        if match is not None:
+            text = match.group(1).strip()
+    start = text.find("{")
+    end = text.rfind("}")
+    if start != -1 and end > start:
+        return text[start : end + 1]
+    return text
 
 
 class WorkerReliabilityRecommendation(BaseModel):
@@ -33,7 +54,7 @@ class WorkerReliabilityRecommendation(BaseModel):
     snapshot_id: str = Field(min_length=36, max_length=36)
     recommendation: Decision
     rationale: str = Field(min_length=1, max_length=1200)
-    limitations: list[str] = Field(max_length=5)
+    limitations: list[str] = Field(min_length=1, max_length=5)
 
 
 def _review_submission(
@@ -118,7 +139,9 @@ def _record_review_result(
         .limit(1)
     )
     try:
-        recommendation = WorkerReliabilityRecommendation.model_validate_json(summary or "")
+        recommendation = WorkerReliabilityRecommendation.model_validate_json(
+            _extract_json_object(summary or "")
+        )
         if (
             recommendation.snapshot_id != review.snapshot_id
             or recommendation.recommendation != expected.recommended_action
@@ -126,7 +149,7 @@ def _record_review_result(
         ):
             raise ValueError("Recommendation conflicts with the frozen snapshot or schema.")
     except ValueError:
-        repo.mark_review_completed(review.id, status="invalid_response")
+        repo.mark_review_failed(review.id, "Worker reliability review returned invalid JSON.")
         logger.warning(
             "Worker reliability review returned invalid JSON", extra={"task_id": task.id}
         )
@@ -200,13 +223,23 @@ def advance_reliability_review(
             return False
         review_id, attempt, pinned_id = review.id, review.retry_count, pinned.id
 
-    submission = _review_submission(expected, pinned_id, config, service)
-    outcome = service.create_task_outcome(
-        submission,
-        delivery_key=DeliveryKey(
-            channel="schedule", delivery_id=f"reliability-{review_id}-{attempt}"
-        ),
-    )
+    try:
+        submission = _review_submission(expected, pinned_id, config, service)
+        outcome = service.create_task_outcome(
+            submission,
+            delivery_key=DeliveryKey(
+                channel="schedule", delivery_id=f"reliability-{review_id}-{attempt}"
+            ),
+        )
+    except Exception as exc:
+        with session_scope(service.session_factory) as session:
+            WorkerReliabilityRepository(session).mark_review_failed(review_id, str(exc))
+        logger.warning(
+            "Worker reliability review submission failed",
+            extra={"review_id": review_id, "snapshot_id": pinned_id},
+            exc_info=True,
+        )
+        return False
     with session_scope(service.session_factory) as session:
         claimed = session.get(WorkerReliabilityReview, review_id, with_for_update=True)
         if claimed and claimed.status == "claimed" and claimed.retry_count == attempt:

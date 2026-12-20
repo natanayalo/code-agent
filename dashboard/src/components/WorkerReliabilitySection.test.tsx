@@ -1,10 +1,15 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../services/api';
 import type { ReliabilitySnapshot, WorkerWindowMetrics } from '../types/workerReliability';
 import { WorkerReliabilitySection } from './WorkerReliabilitySection';
+
+type WorkerWithPricing = WorkerWindowMetrics & {
+  cost: WorkerWindowMetrics['cost'] & { pricing_versions?: string[] };
+};
+type SnapshotWithPolicy = ReliabilitySnapshot & { policy_version?: string };
 
 vi.mock('../services/api', () => ({
   api: {
@@ -14,7 +19,7 @@ vi.mock('../services/api', () => ({
   },
 }));
 
-const worker: WorkerWindowMetrics = {
+const worker: WorkerWithPricing = {
   attempted_tasks: 10,
   verified_delivery_rate: 0.6,
   workflow_completion_rate: 0.9,
@@ -31,11 +36,13 @@ const worker: WorkerWindowMetrics = {
     cost_per_verified_delivery_usd: null,
     cost_per_attempted_task_credits: 1,
     cost_per_verified_delivery_credits: 2,
+    pricing_versions: ['pricing-v1', 'pricing-v2'],
   },
 };
-const snapshot: ReliabilitySnapshot = {
+const snapshot: SnapshotWithPolicy = {
   snapshot_id: 'snapshot-1',
   comparison_version: 'cohort-1',
+  policy_version: 'worker-reliability-policy-v1',
   status: 'ready',
   computed_at: '2026-12-18T08:00:00Z',
   error_message: null,
@@ -70,6 +77,7 @@ function view(snapshotId?: string) {
 
 describe('WorkerReliabilitySection', () => {
   beforeEach(() => vi.resetAllMocks());
+  afterEach(() => vi.useRealTimers());
 
   it('keeps the last good trends after refresh failure and switches windows', async () => {
     vi.mocked(api.getWorkerReliability).mockResolvedValue({
@@ -81,6 +89,9 @@ describe('WorkerReliabilitySection', () => {
     view();
     expect(await screen.findByText('Refresh failed.')).toBeVisible();
     expect(screen.getByText('Showing the last successful snapshot.')).toBeVisible();
+    expect(screen.getByText(/Policy worker-reliability-policy-v1/)).toBeVisible();
+    expect(screen.getByText(/Cohort cohort-1/)).toBeVisible();
+    expect(screen.getByText(/1\.00 credits \/ 2\.00 credits · Pricing pricing-v1, pricing-v2/)).toBeVisible();
     expect(screen.getByText('80.0% · 2 unknown')).toBeVisible();
     expect(screen.getByText(/10.0 pp \(CI -5.0 pp to 20.0 pp\)/)).toBeVisible();
     expect(screen.getByText(/Each worker needs at least 90%/)).toBeVisible();
@@ -88,6 +99,52 @@ describe('WorkerReliabilitySection', () => {
     expect(screen.getByText('25')).toBeVisible();
     fireEvent.click(screen.getByRole('button', { name: 'Refresh reliability' }));
     await waitFor(() => expect(api.refreshWorkerReliability).toHaveBeenCalledOnce());
+  });
+
+  it('stops fast polling and shows a timeout notice after 90 seconds', async () => {
+    vi.useFakeTimers();
+    vi.mocked(api.getWorkerReliability).mockResolvedValue({
+      latest_good: snapshot,
+      latest_refresh: snapshot,
+      stale: false,
+    });
+    vi.mocked(api.refreshWorkerReliability).mockResolvedValue({ status: 'requested' });
+    view();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(screen.getByText(/Policy worker-reliability-policy-v1/)).toBeVisible();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh reliability' }));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(screen.getByText('Refresh requested.')).toBeVisible();
+    const callsAfterClick = vi.mocked(api.getWorkerReliability).mock.calls.length;
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2500);
+    });
+    expect(vi.mocked(api.getWorkerReliability).mock.calls.length).toBeGreaterThan(callsAfterClick);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(87_500);
+    });
+    expect(
+      screen.getByText('Refresh is taking longer than expected; click Refresh reliability to try again.'),
+    ).toBeVisible();
+    expect(screen.queryByText('Refresh requested.')).not.toBeInTheDocument();
+
+    const callsAtTimeout = vi.mocked(api.getWorkerReliability).mock.calls.length;
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10_000);
+    });
+    expect(vi.mocked(api.getWorkerReliability).mock.calls.length).toBe(callsAtTimeout);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(50_000);
+    });
+    expect(vi.mocked(api.getWorkerReliability).mock.calls.length).toBe(callsAtTimeout + 1);
   });
 
   it('loads a pinned snapshot directly', async () => {

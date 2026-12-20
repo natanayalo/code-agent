@@ -207,6 +207,14 @@ class DisposableInvestigationRunner:
     ) -> tuple[bool, Exclusion | None]:
         if not answer or len(answer) > 24_000:
             return False, None
+        lowered_answer = answer.lower()
+        for assertion in case.assertions:
+            file_ref = assertion.file.lower()
+            file_name = Path(assertion.file).name.lower()
+            if file_ref not in lowered_answer and file_name not in lowered_answer:
+                return False, None
+            if assertion.symbol not in answer:
+                return False, None
         identities = {self.policy.baseline_worker, self.policy.candidate_worker}
         identities.update(
             identity.model
