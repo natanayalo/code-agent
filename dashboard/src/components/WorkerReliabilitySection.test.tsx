@@ -154,4 +154,43 @@ describe('WorkerReliabilitySection', () => {
     expect(api.getWorkerReliability).not.toHaveBeenCalled();
     expect(screen.getByRole('link', { name: 'View latest snapshot' })).toHaveAttribute('href', '/metrics');
   });
+
+  it('formats token burn edge values and omits cached share when missing', async () => {
+    const edgeSnapshot: ReliabilitySnapshot = {
+      ...snapshot,
+      payload: {
+        operational: {
+          '30d': {
+            providers: {
+              small: {
+                ...worker,
+                cost: {
+                  ...worker.cost,
+                  tokens_per_attempted_task: 500,
+                  tokens_per_verified_delivery: 1_500_000,
+                  cached_input_share: null,
+                },
+              },
+              missing: {
+                ...worker,
+                cost: {
+                  ...worker.cost,
+                  tokens_per_attempted_task: null,
+                  tokens_per_verified_delivery: undefined,
+                  cached_input_share: undefined,
+                },
+              },
+            },
+          },
+          '90d': { providers: {} },
+        },
+      },
+    };
+    vi.mocked(api.getWorkerReliabilitySnapshot).mockResolvedValue(edgeSnapshot);
+    view('snapshot-edge');
+    expect(await screen.findByText('500 / 1.50M')).toBeVisible();
+    const tokenLabels = screen.getAllByText('Tokens per attempt / verified delivery');
+    expect(tokenLabels[1].nextElementSibling).toHaveTextContent('Unavailable / Unavailable');
+    expect(screen.queryByText(/cached/)).not.toBeInTheDocument();
+  });
 });
