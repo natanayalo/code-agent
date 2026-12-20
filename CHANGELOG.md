@@ -7,6 +7,8 @@ completed-task ledger; keep completed work here instead.
 
 ### Added
 
+- Feat: default Antigravity to gemini-helium and add quota token burn + same-provider A/B ([#551](https://github.com/natanayalo/code-agent/pull/551))
+
 - Feat: add worker reliability and cost reporting ([#547](https://github.com/natanayalo/code-agent/pull/547))
 
 - Feat: merge and deploy approved SeenemAll PRs from the dashboard ([#542](https://github.com/natanayalo/code-agent/pull/542))
