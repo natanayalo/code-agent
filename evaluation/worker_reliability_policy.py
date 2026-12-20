@@ -119,6 +119,8 @@ class WorkerReliabilityPolicy(StrictPolicyModel):
     mode: Literal["paired_benchmark", "live_operational"] = "paired_benchmark"
     baseline_worker: str = Field(default="codex", min_length=1)
     candidate_worker: str = Field(default="antigravity", min_length=1)
+    baseline_identity_override: ExecutionIdentity | None = None
+    candidate_identity_override: ExecutionIdentity | None = None
     stage_configs: dict[str, dict[str, ExecutionIdentity]] = Field(
         default_factory=build_default_stage_configs
     )
@@ -135,7 +137,7 @@ class WorkerReliabilityPolicy(StrictPolicyModel):
     @property
     def comparison_version(self) -> str:
         """Deterministic cohort version changing on any model, effort, pricing, or rule edit."""
-        canonical = {
+        canonical: dict[str, Any] = {
             "policy_version": self.policy_version,
             "task_type": self.task_type,
             "mode": self.mode,
@@ -150,11 +152,47 @@ class WorkerReliabilityPolicy(StrictPolicyModel):
             "prompt_set_digest": self.prompt_set_digest,
             "acceptance_rules_digest": self.acceptance_rules_digest,
         }
+        if self.baseline_identity_override is not None:
+            canonical["baseline_identity_override"] = self.baseline_identity_override.model_dump(
+                mode="json"
+            )
+        if self.candidate_identity_override is not None:
+            canonical["candidate_identity_override"] = self.candidate_identity_override.model_dump(
+                mode="json"
+            )
         return _stable_digest(canonical, prefix="cohort-")
 
     def expected_stage_configs_for_provider(self, provider: str) -> dict[str, ExecutionIdentity]:
         """Return expected stage->ExecutionIdentity mapping for a given provider."""
         return dict(self.stage_configs.get(provider, {}))
+
+    def expected_stage_configs_for_arm(
+        self, arm: Literal["baseline", "candidate"]
+    ) -> dict[str, ExecutionIdentity]:
+        """Return expected stage->ExecutionIdentity mapping for one benchmark arm."""
+        override = (
+            self.baseline_identity_override
+            if arm == "baseline"
+            else self.candidate_identity_override
+        )
+        if override is not None:
+            return {stage: override for stage in ALL_COMPARE_STAGES}
+        provider = self.baseline_worker if arm == "baseline" else self.candidate_worker
+        return self.expected_stage_configs_for_provider(provider)
+
+    @classmethod
+    def _env_identity_override(
+        cls,
+        source: Mapping[str, str],
+        provider: str,
+        model_var: str,
+        effort_var: str,
+    ) -> ExecutionIdentity | None:
+        model = (source.get(model_var) or "").strip()
+        if not model:
+            return None
+        effort = (source.get(effort_var) or "").strip() or None
+        return ExecutionIdentity(provider=provider, model=model, reasoning_effort=effort)
 
     @classmethod
     def from_env(
@@ -165,14 +203,52 @@ class WorkerReliabilityPolicy(StrictPolicyModel):
             "read_only_investigation"
         ),
         mode: Literal["paired_benchmark", "live_operational"] = "paired_benchmark",
+        baseline_worker: str | None = None,
+        candidate_worker: str | None = None,
+        baseline_identity_override: ExecutionIdentity | None = None,
+        candidate_identity_override: ExecutionIdentity | None = None,
         prompt_set_digest: str | None = None,
         acceptance_rules_digest: str | None = None,
     ) -> WorkerReliabilityPolicy:
         """Instantiate policy resolving current stage model configs from environment."""
         source = os.environ if env is None else env
+        resolved_baseline = (
+            baseline_worker
+            or (source.get("CODE_AGENT_WORKER_RELIABILITY_BASELINE_WORKER") or "").strip()
+            or "codex"
+        )
+        resolved_candidate = (
+            candidate_worker
+            or (source.get("CODE_AGENT_WORKER_RELIABILITY_CANDIDATE_WORKER") or "").strip()
+            or "antigravity"
+        )
+        resolved_b_override = (
+            baseline_identity_override
+            if baseline_identity_override is not None
+            else cls._env_identity_override(
+                source,
+                resolved_baseline,
+                "CODE_AGENT_WORKER_RELIABILITY_BASELINE_MODEL",
+                "CODE_AGENT_WORKER_RELIABILITY_BASELINE_EFFORT",
+            )
+        )
+        resolved_c_override = (
+            candidate_identity_override
+            if candidate_identity_override is not None
+            else cls._env_identity_override(
+                source,
+                resolved_candidate,
+                "CODE_AGENT_WORKER_RELIABILITY_CANDIDATE_MODEL",
+                "CODE_AGENT_WORKER_RELIABILITY_CANDIDATE_EFFORT",
+            )
+        )
         return cls(
             task_type=task_type,
             mode=mode,
+            baseline_worker=resolved_baseline,
+            candidate_worker=resolved_candidate,
+            baseline_identity_override=resolved_b_override,
+            candidate_identity_override=resolved_c_override,
             stage_configs=build_default_stage_configs(env),
             prompt_set_digest=prompt_set_digest
             or source.get("CODE_AGENT_WORKER_RELIABILITY_PROMPT_DIGEST", "default-prompts-v1"),

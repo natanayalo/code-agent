@@ -540,6 +540,7 @@ def _seed_task_with_usage(
     session_id: str,
     now: datetime,
     status: TaskStatus,
+    worker_type: str = "codex",
     constraints: dict[str, Any] | None = None,
     verified: bool = False,
     usages: list[WorkerAttemptUsage] | None = None,
@@ -552,7 +553,7 @@ def _seed_task_with_usage(
             branch="master",
             task_text=task_id,
             status=status,
-            chosen_worker="codex",
+            chosen_worker=worker_type,
             orchestration_runtime=OrchestrationRuntime.TEMPORAL,
             constraints=constraints or {},
             created_at=now,
@@ -564,7 +565,7 @@ def _seed_task_with_usage(
             WorkerRun(
                 id=f"run-{task_id}",
                 task_id=task_id,
-                worker_type="codex",
+                worker_type=worker_type,
                 status="success",
                 summary="Passed",
                 verifier_outcome={"acceptance_verified": True},
@@ -666,3 +667,104 @@ def test_operational_aggregator_includes_failed_attempt_spend_in_verified_delive
     assert codex.cost.cost_per_attempted_task_credits == pytest.approx(2.5)
     assert codex.cost.cost_per_verified_delivery_credits == pytest.approx(5.0)
     assert codex.cost.spend_by_stage_credits == {"coding": 5.0}
+
+
+def _token_usage(
+    attempt_id: str,
+    task_id: str,
+    *,
+    input_tokens: int,
+    cached: int,
+    output_tokens: int,
+    reasoning: int = 0,
+    total: int | None = None,
+) -> WorkerAttemptUsage:
+    return WorkerAttemptUsage(
+        attempt_id=attempt_id,
+        task_id=task_id,
+        worker_type="antigravity",
+        stage=CanonicalStage.INVESTIGATION,
+        traffic_source=TrafficSource.LIVE,
+        usage_available=True,
+        cost_unit=CostUnit.UNKNOWN,
+        input_tokens=input_tokens,
+        cached_input_tokens=cached,
+        output_tokens=output_tokens,
+        reasoning_output_tokens=reasoning or None,
+        total_tokens=total,
+    )
+
+
+def test_operational_aggregator_computes_token_burn_and_cached_share(tmp_path: Path) -> None:
+    """Token burn excludes legacy tasks and retains failed-attempt tokens in the numerator."""
+    factory = _sqlite_session_factory(tmp_path)
+    now = datetime(2026, 12, 20, 12, 0, tzinfo=UTC)
+    with factory() as session:
+        session.add_all(
+            [
+                User(id="u-tok", external_user_id="http:utok", display_name="Token Tester"),
+                ConversationSession(
+                    id="s-tok",
+                    user_id="u-tok",
+                    channel="http",
+                    external_thread_id="t-tok",
+                    status="active",
+                ),
+            ]
+        )
+        session.flush()
+        _seed_task_with_usage(
+            session,
+            task_id="tok-ok",
+            session_id="s-tok",
+            now=now,
+            status=TaskStatus.COMPLETED,
+            worker_type="antigravity",
+            constraints={"verification_commands": ["pytest"]},
+            verified=True,
+            usages=[
+                _token_usage(
+                    "att-tok-ok",
+                    "tok-ok",
+                    input_tokens=1000,
+                    cached=400,
+                    output_tokens=200,
+                    reasoning=100,
+                )
+            ],
+        )
+        _seed_task_with_usage(
+            session,
+            task_id="tok-fail",
+            session_id="s-tok",
+            now=now,
+            status=TaskStatus.FAILED,
+            worker_type="antigravity",
+            usages=[
+                _token_usage(
+                    "att-tok-fail",
+                    "tok-fail",
+                    input_tokens=500,
+                    cached=200,
+                    output_tokens=200,
+                    total=700,
+                )
+            ],
+        )
+        _seed_task_with_usage(
+            session,
+            task_id="tok-legacy",
+            session_id="s-tok",
+            now=now,
+            status=TaskStatus.COMPLETED,
+            worker_type="antigravity",
+        )
+        session.commit()
+        report = aggregate_operational_window(session, window_days=30, as_of=now)
+    agy = report.providers["antigravity"]
+    # tok-ok: 1000 + 200 + 100 = 1300; tok-fail: 700; tok-legacy excluded from token denominators.
+    assert agy.attempted_tasks == 3
+    assert agy.cost.total_tokens == 2000
+    assert agy.cost.tokens_per_attempted_task == pytest.approx(1000.0)
+    assert agy.cost.tokens_per_verified_delivery == pytest.approx(2000.0)
+    assert agy.cost.cached_input_share == pytest.approx(600 / 1500, abs=1e-4)

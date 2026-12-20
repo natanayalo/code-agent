@@ -9,6 +9,7 @@ import pytest
 
 from orchestrator.performance_routing import PerformanceRoutingPolicy
 from workers.base import WorkerProfile
+from workers.model_config import DEFAULT_ANTIGRAVITY_MODEL
 
 
 @pytest.fixture
@@ -32,7 +33,7 @@ def temp_metrics_path(tmp_path: Path) -> Path:
                 },
             },
             "antigravity-native-executor": {
-                "model": "gemini-3.8-flash",
+                "model": DEFAULT_ANTIGRAVITY_MODEL,
                 "reasoning_effort": "medium",
                 "task_classes": {
                     "bugfix": {

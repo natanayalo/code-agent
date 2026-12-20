@@ -15,6 +15,7 @@ from workers.antigravity_cli_adapter import (
     build_antigravity_settings,
     write_antigravity_settings,
 )
+from workers.model_config import DEFAULT_ANTIGRAVITY_MODEL
 from workers.native_agent_runner import NativeAgentRunRequest, run_native_agent
 
 
@@ -104,7 +105,7 @@ def test_antigravity_adapter_uses_lowest_cost_default_model(tmp_path: Path) -> N
         "-p",
         "do the work",
         "--model",
-        "gemini-3.8-flash",
+        DEFAULT_ANTIGRAVITY_MODEL,
         "--effort",
         "medium",
     ]
@@ -115,7 +116,7 @@ def test_antigravity_adapter_from_env_uses_lowest_cost_default_model(tmp_path: P
 
     assert adapter.build_native_command(prompt="do the work", cwd=tmp_path)[-4:] == [
         "--model",
-        "gemini-3.8-flash",
+        DEFAULT_ANTIGRAVITY_MODEL,
         "--effort",
         "medium",
     ]

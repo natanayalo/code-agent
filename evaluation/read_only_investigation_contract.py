@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 
 from db.enums import CostUnit
 from evaluation.m29_mutation_suite import NeutralEvaluatorManifest
+from evaluation.provider_reliability_models import ExecutionIdentity
 from evaluation.worker_reliability_policy import StrictPolicyModel, WorkerReliabilityPolicy
 from repositories import WorkerReliabilityRepository
 
@@ -57,6 +58,12 @@ class InvestigationManifest(StrictPolicyModel):
     repo_key: Label
     baseline_profile: Label
     candidate_profile: Label
+    baseline_worker: Literal["codex", "antigravity"] = "codex"
+    candidate_worker: Literal["codex", "antigravity"] = "antigravity"
+    baseline_model: Label | None = None
+    baseline_reasoning_effort: Label | None = None
+    candidate_model: Label | None = None
+    candidate_reasoning_effort: Label | None = None
     evaluator: NeutralEvaluatorManifest
     timeout_seconds: int = Field(default=180, ge=10, le=600)
     cases: tuple[InvestigationCase, ...] = Field(min_length=1)
@@ -65,6 +72,16 @@ class InvestigationManifest(StrictPolicyModel):
     def validate_frozen_rules(self) -> InvestigationManifest:
         if len({case.case_id for case in self.cases}) != len(self.cases):
             raise ValueError("Case IDs must be unique.")
+        if self.baseline_worker == self.candidate_worker:
+            if not self.baseline_model or not self.candidate_model:
+                raise ValueError(
+                    "Same-provider comparisons require explicit baseline_model and candidate_model."
+                )
+            if (self.baseline_model, self.baseline_reasoning_effort) == (
+                self.candidate_model,
+                self.candidate_reasoning_effort,
+            ):
+                raise ValueError("Same-provider arms must differ in model or reasoning effort.")
         if (
             self.evaluator.system_prompt_sha256
             != hashlib.sha256(RUBRIC_SYSTEM_PROMPT.encode()).hexdigest()
@@ -80,8 +97,31 @@ class InvestigationManifest(StrictPolicyModel):
         rules["assertions"] = [
             [item.model_dump(mode="json") for item in case.assertions] for case in self.cases
         ]
+        baseline_override = (
+            ExecutionIdentity(
+                provider=self.baseline_worker,
+                model=self.baseline_model,
+                reasoning_effort=self.baseline_reasoning_effort,
+            )
+            if self.baseline_model
+            else None
+        )
+        candidate_override = (
+            ExecutionIdentity(
+                provider=self.candidate_worker,
+                model=self.candidate_model,
+                reasoning_effort=self.candidate_reasoning_effort,
+            )
+            if self.candidate_model
+            else None
+        )
         return WorkerReliabilityPolicy.from_env(
-            prompt_set_digest=prompt_digest, acceptance_rules_digest=digest(rules)
+            baseline_worker=self.baseline_worker,
+            candidate_worker=self.candidate_worker,
+            baseline_identity_override=baseline_override,
+            candidate_identity_override=candidate_override,
+            prompt_set_digest=prompt_digest,
+            acceptance_rules_digest=digest(rules),
         )
 
 
