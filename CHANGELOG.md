@@ -310,6 +310,8 @@ completed-task ledger; keep completed work here instead.
 
 ### Fixed
 
+- Fix: harden worker reliability cost math, review handoff, and UI ([#548](https://github.com/natanayalo/code-agent/pull/548))
+
 - Fix(deps): patch dashboard development dependencies ([#545](https://github.com/natanayalo/code-agent/pull/545))
 
 - Fix: provision pip requirements for opted-in repositories ([#540](https://github.com/natanayalo/code-agent/pull/540))
