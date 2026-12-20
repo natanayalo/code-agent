@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+from unittest.mock import MagicMock
 
 import httpx
 import pytest
@@ -13,6 +14,7 @@ from evaluation.read_only_investigation_contract import (
     InvestigationCase,
     InvestigationManifest,
 )
+from evaluation.read_only_investigation_runner import DisposableInvestigationRunner
 
 
 def _manifest() -> InvestigationManifest:
@@ -94,3 +96,50 @@ def test_report_uses_pinned_blinded_rubric_and_disallows_fallback(returned_model
     matched = returned_model == "qwen/rubric-model"
     assert result.passed is matched
     assert result.evaluator_identity_status == ("verified" if matched else "mismatched")
+
+
+def _runner_with_mock_reviewer(
+    manifest: InvestigationManifest,
+) -> tuple[DisposableInvestigationRunner, MagicMock]:
+    runner = DisposableInvestigationRunner.__new__(DisposableInvestigationRunner)
+    runner.manifest = manifest
+    runner.policy = manifest.policy()
+    reviewer = MagicMock()
+    reviewer.review_blinded_answer.return_value = MagicMock(
+        fallback_attempted=False,
+        evaluator_identity_status="verified",
+        passed=True,
+    )
+    runner.reviewer = reviewer
+    return runner, reviewer
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        "The delete method leaves the read cache populated.",
+        "In fixture/cache.py, the DELETE method leaves the read cache populated.",
+        "In fixture/other.py, delete skips invalidation.",
+    ],
+)
+def test_evaluate_answer_rejects_missing_file_or_symbol_before_calling_reviewer(answer):
+    manifest = _manifest()
+    runner, reviewer = _runner_with_mock_reviewer(manifest)
+    passed, exclusion = runner._evaluate_answer(manifest.cases[0], answer)
+    assert (passed, exclusion) == (False, None)
+    reviewer.review_blinded_answer.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        "In fixture/cache.py, delete leaves the read cache populated.",
+        "In CACHE.PY, delete leaves the read cache populated.",
+    ],
+)
+def test_evaluate_answer_invokes_reviewer_when_file_and_symbol_are_cited(answer):
+    manifest = _manifest()
+    runner, reviewer = _runner_with_mock_reviewer(manifest)
+    passed, exclusion = runner._evaluate_answer(manifest.cases[0], answer)
+    assert (passed, exclusion) == (True, None)
+    reviewer.review_blinded_answer.assert_called_once()

@@ -65,6 +65,7 @@ def build_default_stage_configs(
     codex_scout = resolve_codex_model_config(stage="scout", env=env)
     codex_investigation = resolve_codex_model_config(stage="investigation", env=env)
     codex_coding = resolve_codex_model_config(stage="coding", env=env)
+    codex_verification = resolve_codex_model_config(stage="verification", env=env)
     codex_review = resolve_codex_model_config(stage="review", env=env)
     antigravity = resolve_antigravity_model_config(env=env)
     agy_identity = ExecutionIdentity(
@@ -91,8 +92,8 @@ def build_default_stage_configs(
             ),
             CanonicalStage.VERIFICATION.value: ExecutionIdentity(
                 provider="codex",
-                model=codex_investigation.model,
-                reasoning_effort=codex_investigation.reasoning_effort,
+                model=codex_verification.model,
+                reasoning_effort=codex_verification.reasoning_effort,
             ),
             CanonicalStage.REVIEW.value: ExecutionIdentity(
                 provider="codex",

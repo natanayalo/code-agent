@@ -193,84 +193,114 @@ def _task_duration_seconds(
     return None
 
 
+def _partition_priced_tasks(
+    task_cost_records: list[tuple[bool, list[WorkerAttemptUsage]]],
+) -> tuple[list[WorkerAttemptUsage], int, int, list[WorkerAttemptUsage], int, int]:
+    """Split task usage rows into fully-priced USD and standard-credit buckets."""
+    usd_rows: list[WorkerAttemptUsage] = []
+    usd_tasks = 0
+    usd_verified = 0
+    credit_rows: list[WorkerAttemptUsage] = []
+    credit_tasks = 0
+    credit_verified = 0
+    for is_verified, task_usages in task_cost_records:
+        if not task_usages:
+            continue
+        if all(u.cost_unit == CostUnit.USD and u.billed_usd is not None for u in task_usages):
+            usd_tasks += 1
+            usd_verified += int(is_verified)
+            usd_rows.extend(task_usages)
+        elif all(
+            u.cost_unit == CostUnit.STANDARD_CREDITS and u.estimated_credits is not None
+            for u in task_usages
+        ):
+            credit_tasks += 1
+            credit_verified += int(is_verified)
+            credit_rows.extend(task_usages)
+    return usd_rows, usd_tasks, usd_verified, credit_rows, credit_tasks, credit_verified
+
+
+def _stage_spend(rows: list[WorkerAttemptUsage], attr: str) -> dict[str, float]:
+    totals: dict[str, float] = defaultdict(float)
+    for row in rows:
+        totals[row.stage.value] += float(getattr(row, attr) or 0.0)
+    return {k: round(v, 6) for k, v in sorted(totals.items())}
+
+
+def _safe_avg(total: float | None, count: int) -> float | None:
+    return round(total / count, 6) if total is not None and count > 0 else None
+
+
 def _summarize_provider_costs(
     usages: list[WorkerAttemptUsage],
     *,
-    attempted_tasks: int,
-    verified_delivery_count: int,
     legacy_incomplete_tasks: int,
+    task_cost_records: list[tuple[bool, list[WorkerAttemptUsage]]],
 ) -> ProviderCostSummary:
     total_attempts = len(usages) + legacy_incomplete_tasks
     usage_avail = sum(1 for u in usages if u.usage_available)
-    usd_rows = [u for u in usages if u.cost_unit == CostUnit.USD and u.billed_usd is not None]
-    credit_rows = [
+    usd_all = [u for u in usages if u.cost_unit == CostUnit.USD and u.billed_usd is not None]
+    credits_all = [
         u
         for u in usages
         if u.cost_unit == CostUnit.STANDARD_CREDITS and u.estimated_credits is not None
     ]
-    priced_count = len(usd_rows) + len(credit_rows)
+    priced_count = len(usd_all) + len(credits_all)
     unknown_count = (len(usages) - priced_count) + legacy_incomplete_tasks
 
-    usage_cov = round(usage_avail / total_attempts, 4) if total_attempts else 0.0
-    cost_cov = round(priced_count / total_attempts, 4) if total_attempts else 0.0
-
-    stage_usd: dict[str, float] = defaultdict(float)
-    for row in usd_rows:
-        stage_usd[row.stage.value] += float(row.billed_usd or 0.0)
-
-    stage_credits: dict[str, float] = defaultdict(float)
-    for row in credit_rows:
-        stage_credits[row.stage.value] += float(row.estimated_credits or 0.0)
-
-    total_usd = round(sum(float(r.billed_usd or 0.0) for r in usd_rows), 6) if usd_rows else None
+    # Restrict per-task spend and denominators to fully-priced tasks for each unit
+    # so unpriced or legacy tasks never artificially discount per-task averages.
+    usd_rows, usd_tasks, usd_verified, credit_rows, credit_tasks, credit_verified = (
+        _partition_priced_tasks(task_cost_records)
+    )
+    total_usd = (
+        round(sum(float(r.billed_usd or 0.0) for r in usd_rows), 6) if usd_tasks > 0 else None
+    )
     total_credits = (
         round(sum(float(r.estimated_credits or 0.0) for r in credit_rows), 6)
-        if credit_rows
+        if credit_tasks > 0
         else None
     )
-
-    if usd_rows and not credit_rows:
+    if usd_all and not credits_all:
         dominant_unit = CostUnit.USD.value
-    elif credit_rows and not usd_rows:
+    elif credits_all and not usd_all:
         dominant_unit = CostUnit.STANDARD_CREDITS.value
     else:
         dominant_unit = CostUnit.UNKNOWN.value
 
-    pricing_versions = sorted({r.pricing_version for r in usages if r.pricing_version})
     return ProviderCostSummary(
         total_attempts=total_attempts,
         usage_available_attempts=usage_avail,
         priced_cost_attempts=priced_count,
         unknown_cost_count=unknown_count,
-        usage_coverage_rate=usage_cov,
-        cost_coverage_rate=cost_cov,
+        usage_coverage_rate=round(usage_avail / total_attempts, 4) if total_attempts else 0.0,
+        cost_coverage_rate=round(priced_count / total_attempts, 4) if total_attempts else 0.0,
         dominant_cost_unit=dominant_unit,
-        pricing_versions=pricing_versions,
+        pricing_versions=sorted({r.pricing_version for r in usages if r.pricing_version}),
         total_billed_usd=total_usd,
-        cost_per_attempted_task_usd=(
-            round(total_usd / attempted_tasks, 6)
-            if total_usd is not None and attempted_tasks > 0
-            else None
-        ),
-        cost_per_verified_delivery_usd=(
-            round(total_usd / verified_delivery_count, 6)
-            if total_usd is not None and verified_delivery_count > 0
-            else None
-        ),
+        cost_per_attempted_task_usd=_safe_avg(total_usd, usd_tasks),
+        cost_per_verified_delivery_usd=_safe_avg(total_usd, usd_verified),
         total_estimated_credits=total_credits,
-        cost_per_attempted_task_credits=(
-            round(total_credits / attempted_tasks, 6)
-            if total_credits is not None and attempted_tasks > 0
-            else None
-        ),
-        cost_per_verified_delivery_credits=(
-            round(total_credits / verified_delivery_count, 6)
-            if total_credits is not None and verified_delivery_count > 0
-            else None
-        ),
-        spend_by_stage_usd={k: round(v, 6) for k, v in sorted(stage_usd.items())},
-        spend_by_stage_credits={k: round(v, 6) for k, v in sorted(stage_credits.items())},
+        cost_per_attempted_task_credits=_safe_avg(total_credits, credit_tasks),
+        cost_per_verified_delivery_credits=_safe_avg(total_credits, credit_verified),
+        spend_by_stage_usd=_stage_spend(usd_rows, "billed_usd"),
+        spend_by_stage_credits=_stage_spend(credit_rows, "estimated_credits"),
     )
+
+
+def _is_first_pass_success(
+    task: Task,
+    runs: list[WorkerRun],
+    usages: list[WorkerAttemptUsage],
+    *,
+    is_completed: bool,
+    had_intervention: bool,
+) -> bool:
+    execution_attempts = sum(
+        u.stage in {CanonicalStage.CODING, CanonicalStage.INVESTIGATION, CanonicalStage.SCOUT}
+        for u in usages
+    )
+    return is_completed and not had_intervention and len(runs) <= 1 and execution_attempts <= 1
 
 
 def _aggregate_provider_metrics(
@@ -279,42 +309,31 @@ def _aggregate_provider_metrics(
     live_usages_by_task: dict[str, list[WorkerAttemptUsage]],
 ) -> ProviderWindowMetrics:
     attempted = len(provider_tasks)
-    verified = 0
-    completed = 0
-    missing_verif = 0
-    first_pass = 0
-    interventions = 0
-    legacy_incomplete = 0
+    verified = completed = missing_verif = first_pass = interventions = legacy_incomplete = 0
     latencies: list[float] = []
     failures: Counter[str] = Counter()
     provider_usages: list[WorkerAttemptUsage] = []
+    task_cost_records: list[tuple[bool, list[WorkerAttemptUsage]]] = []
 
     for task in provider_tasks:
         runs = sorted(task.worker_runs, key=lambda r: (r.started_at, r.id))
         usages = live_usages_by_task.get(task.id, [])
         provider_usages.extend(usages)
-        if not usages:
-            legacy_incomplete += 1
+        legacy_incomplete += int(not usages)
 
         is_completed, is_verified, is_missing_verif = _classify_task_delivery(task, runs)
-        if is_completed:
-            completed += 1
-        if is_verified:
-            verified += 1
-        if is_missing_verif:
-            missing_verif += 1
+        task_cost_records.append((is_verified, usages))
+        completed += int(is_completed)
+        verified += int(is_verified)
+        missing_verif += int(is_missing_verif)
 
         had_intervention = bool(task.human_interactions) or (task.attempt_count > 1)
-        if had_intervention:
-            interventions += 1
-        execution_attempts = sum(
-            usage.stage
-            in {CanonicalStage.CODING, CanonicalStage.INVESTIGATION, CanonicalStage.SCOUT}
-            for usage in usages
+        interventions += int(had_intervention)
+        first_pass += int(
+            _is_first_pass_success(
+                task, runs, usages, is_completed=is_completed, had_intervention=had_intervention
+            )
         )
-        if is_completed and not had_intervention and len(runs) <= 1 and execution_attempts <= 1:
-            first_pass += 1
-
         if task.status in {TaskStatus.FAILED, TaskStatus.CANCELLED}:
             reason = (
                 "cancelled"
@@ -322,7 +341,6 @@ def _aggregate_provider_metrics(
                 else resolve_failure_kind(task, False, runs) or "unknown"
             )
             failures[reason] += 1
-
         dur = _task_duration_seconds(task, runs, usages)
         if dur is not None:
             latencies.append(dur)
@@ -330,9 +348,8 @@ def _aggregate_provider_metrics(
     latencies.sort()
     cost_summary = _summarize_provider_costs(
         provider_usages,
-        attempted_tasks=attempted,
-        verified_delivery_count=verified,
         legacy_incomplete_tasks=legacy_incomplete,
+        task_cost_records=task_cost_records,
     )
     return ProviderWindowMetrics(
         worker_type=provider,

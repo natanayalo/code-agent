@@ -5,9 +5,11 @@ from __future__ import annotations
 import hashlib
 import json
 import random
+import re
 from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -53,6 +55,7 @@ class MatchedPairRecord(BaseModel):
     candidate_cost_unit: str = CostUnit.UNKNOWN.value
     baseline_usage_available: bool = False
     candidate_usage_available: bool = False
+    recorded_at: datetime | None = None
 
 
 def pair_from_orm(row: BenchmarkPairOutcome) -> MatchedPairRecord:
@@ -72,6 +75,7 @@ def pair_from_orm(row: BenchmarkPairOutcome) -> MatchedPairRecord:
         candidate_cost_unit=row.candidate_cost_unit.value,
         baseline_usage_available=row.baseline_usage_available,
         candidate_usage_available=row.candidate_usage_available,
+        recorded_at=row.recorded_at,
     )
 
 
@@ -145,6 +149,22 @@ def _has_priced_cost(cost_value: float | None, cost_unit: str, usage_available: 
     )
 
 
+def _is_complete_cost_pair(pair: MatchedPairRecord) -> bool:
+    return (
+        _has_priced_cost(
+            pair.baseline_cost_value,
+            pair.baseline_cost_unit,
+            pair.baseline_usage_available,
+        )
+        and _has_priced_cost(
+            pair.candidate_cost_value,
+            pair.candidate_cost_unit,
+            pair.candidate_usage_available,
+        )
+        and pair.baseline_cost_unit == pair.candidate_cost_unit
+    )
+
+
 def _summarize_arm(
     worker_type: str,
     pairs: Sequence[MatchedPairRecord],
@@ -153,6 +173,7 @@ def _summarize_arm(
 ) -> ArmComparisonSummary:
     n = len(pairs)
     verified = 0
+    priced_verified = 0
     priced_count = 0
     usage_count = 0
     total_cost = 0.0
@@ -171,6 +192,8 @@ def _summarize_arm(
             priced_count += 1
             total_cost += float(c_val or 0.0)
             units[c_unit] += 1
+            if v:
+                priced_verified += 1
 
     dominant_unit = units.most_common(1)[0][0] if len(units) == 1 else CostUnit.UNKNOWN.value
     has_cost = priced_count > 0 and len(units) == 1
@@ -185,7 +208,7 @@ def _summarize_arm(
         unknown_cost_count=n - priced_count,
         total_cost_value=round(total_cost, 6) if has_cost else None,
         cost_per_verified_delivery=(
-            round(total_cost / verified, 6) if has_cost and verified > 0 else None
+            round(total_cost / priced_verified, 6) if has_cost and priced_verified > 0 else None
         ),
     )
 
@@ -218,6 +241,41 @@ def _check_cost_comparison_eligibility(
     return None
 
 
+def _compute_point_cost_ratio(
+    b_ver: list[float],
+    c_ver: list[float],
+    b_cost: list[float],
+    c_cost: list[float],
+    complete_cost: list[bool],
+) -> tuple[float | None, str | None]:
+    bv_cost_total = sum(v for v, ok in zip(b_ver, complete_cost, strict=True) if ok)
+    cv_cost_total = sum(v for v, ok in zip(c_ver, complete_cost, strict=True) if ok)
+    bc_cost_total = sum(b_cost)
+    cc_cost_total = sum(c_cost)
+    if bv_cost_total <= 0.0 or cv_cost_total <= 0.0:
+        return None, "zero_verified_deliveries"
+    if bc_cost_total <= 0.0:
+        return None, "zero_baseline_cost"
+    return (cc_cost_total / cv_cost_total) / (bc_cost_total / bv_cost_total), None
+
+
+def _make_interval(
+    sorted_samples: list[float],
+    point_estimate: float,
+    thresholds: ReliabilityThresholds,
+) -> BootstrapInterval:
+    bonf_alpha = thresholds.bonferroni_alpha
+    q_low = bonf_alpha / 2.0
+    return BootstrapInterval(
+        point_estimate=point_estimate,
+        ci_low=_quantile(sorted_samples, q_low),
+        ci_high=_quantile(sorted_samples, 1.0 - q_low),
+        alpha=round(bonf_alpha, 6),
+        confidence_level=round(1.0 - bonf_alpha, 6),
+        resamples=thresholds.bootstrap_resamples,
+    )
+
+
 def _bootstrap_paired_estimates(
     pairs: Sequence[MatchedPairRecord],
     thresholds: ReliabilityThresholds,
@@ -228,71 +286,52 @@ def _bootstrap_paired_estimates(
     if n == 0:
         return None, None, "no_valid_pairs"
 
-    bonf_alpha = thresholds.bonferroni_alpha
-    q_low = bonf_alpha / 2.0
-    q_high = 1.0 - q_low
-    conf_level = 1.0 - bonf_alpha
     resamples = thresholds.bootstrap_resamples
     rng = random.Random(thresholds.bootstrap_seed)
-
     b_ver = [1.0 if p.baseline_verified_delivery else 0.0 for p in pairs]
     c_ver = [1.0 if p.candidate_verified_delivery else 0.0 for p in pairs]
-    b_cost = [float(p.baseline_cost_value or 0.0) for p in pairs]
-    c_cost = [float(p.candidate_cost_value or 0.0) for p in pairs]
+    complete_cost = [_is_complete_cost_pair(p) for p in pairs]
+    b_cost = [
+        float(p.baseline_cost_value or 0.0) if ok else 0.0
+        for p, ok in zip(pairs, complete_cost, strict=True)
+    ]
+    c_cost = [
+        float(p.candidate_cost_value or 0.0) if ok else 0.0
+        for p, ok in zip(pairs, complete_cost, strict=True)
+    ]
 
     point_diff = (sum(c_ver) - sum(b_ver)) / n
-    b_verified_total = sum(b_ver)
-    c_verified_total = sum(c_ver)
-    b_cost_total = sum(b_cost)
-    c_cost_total = sum(c_cost)
-    point_ratio: float | None = None
-    if compute_cost_ratio and b_verified_total > 0 and c_verified_total > 0 and b_cost_total > 0:
-        point_ratio = (c_cost_total / c_verified_total) / (b_cost_total / b_verified_total)
+    point_ratio, cost_suppression = (
+        _compute_point_cost_ratio(b_ver, c_ver, b_cost, c_cost, complete_cost)
+        if compute_cost_ratio
+        else (None, None)
+    )
 
     diffs: list[float] = []
     ratios: list[float] = []
     indices = list(range(n))
     for _ in range(resamples):
         drawn = rng.choices(indices, k=n)
-        bv = 0.0
-        cv = 0.0
-        bc = 0.0
-        cc = 0.0
-        for idx in drawn:
-            bv += b_ver[idx]
-            cv += c_ver[idx]
-            if compute_cost_ratio:
-                bc += b_cost[idx]
-                cc += c_cost[idx]
+        bv = sum(b_ver[idx] for idx in drawn)
+        cv = sum(c_ver[idx] for idx in drawn)
         diffs.append((cv - bv) / n)
-        if compute_cost_ratio and point_ratio is not None and bv > 0 and cv > 0 and bc > 0:
-            ratios.append((cc / cv) / (bc / bv))
+        if point_ratio is None:
+            continue
+        bv_sub = sum(b_ver[idx] for idx in drawn if complete_cost[idx])
+        cv_sub = sum(c_ver[idx] for idx in drawn if complete_cost[idx])
+        bc_sub = sum(b_cost[idx] for idx in drawn if complete_cost[idx])
+        cc_sub = sum(c_cost[idx] for idx in drawn if complete_cost[idx])
+        if bv_sub > 0.0 and cv_sub > 0.0 and bc_sub > 0.0:
+            ratios.append((cc_sub / cv_sub) / (bc_sub / bv_sub))
 
     diffs.sort()
-    diff_interval = BootstrapInterval(
-        point_estimate=point_diff,
-        ci_low=_quantile(diffs, q_low),
-        ci_high=_quantile(diffs, q_high),
-        alpha=round(bonf_alpha, 6),
-        confidence_level=round(conf_level, 6),
-        resamples=resamples,
-    )
-
+    diff_interval = _make_interval(diffs, point_diff, thresholds)
     if not compute_cost_ratio or point_ratio is None:
-        return diff_interval, None, None
+        return diff_interval, None, cost_suppression
     if len(ratios) < int(resamples * 0.95):
         return diff_interval, None, "unstable_verified_delivery_denominator"
-
     ratios.sort()
-    ratio_interval = BootstrapInterval(
-        point_estimate=point_ratio,
-        ci_low=_quantile(ratios, q_low),
-        ci_high=_quantile(ratios, q_high),
-        alpha=round(bonf_alpha, 6),
-        confidence_level=round(conf_level, 6),
-        resamples=resamples,
-    )
-    return diff_interval, ratio_interval, None
+    return diff_interval, _make_interval(ratios, point_ratio, thresholds), None
 
 
 def _evaluate_checkpoint_decision(
@@ -328,6 +367,23 @@ def _evaluate_checkpoint_decision(
     return None
 
 
+_NUMERIC_GROUP_PREFIX = re.compile(r"^(\d+)-")
+
+
+def _pair_sort_key(pair: MatchedPairRecord) -> tuple[int, int, str, str]:
+    match = _NUMERIC_GROUP_PREFIX.match(pair.pair_group)
+    if match:
+        return (0, int(match.group(1)), "", pair.pair_group)
+    if pair.recorded_at is not None:
+        ts = (
+            pair.recorded_at.astimezone(UTC)
+            if pair.recorded_at.tzinfo is not None
+            else pair.recorded_at.replace(tzinfo=UTC)
+        )
+        return (1, 0, ts.strftime("%Y-%m-%dT%H:%M:%S.%fZ"), pair.pair_group)
+    return (1, 0, "", pair.pair_group)
+
+
 def _filter_cohort_pairs(
     pairs: Sequence[MatchedPairRecord | BenchmarkPairOutcome],
     comparison_version: str,
@@ -343,7 +399,7 @@ def _filter_cohort_pairs(
             exclusions[pair.exclusion_reason or "invalid_pair"] += 1
             continue
         valid.append(pair)
-    return sorted(valid, key=lambda pair: pair.pair_group), exclusions
+    return sorted(valid, key=_pair_sort_key), exclusions
 
 
 @dataclass(frozen=True)
