@@ -673,6 +673,7 @@ def _token_usage(
     attempt_id: str,
     task_id: str,
     *,
+    worker_type: str = "antigravity",
     input_tokens: int,
     cached: int,
     output_tokens: int,
@@ -682,7 +683,7 @@ def _token_usage(
     return WorkerAttemptUsage(
         attempt_id=attempt_id,
         task_id=task_id,
-        worker_type="antigravity",
+        worker_type=worker_type,
         stage=CanonicalStage.INVESTIGATION,
         traffic_source=TrafficSource.LIVE,
         usage_available=True,
@@ -759,6 +760,27 @@ def test_operational_aggregator_computes_token_burn_and_cached_share(tmp_path: P
             status=TaskStatus.COMPLETED,
             worker_type="antigravity",
         )
+        _seed_task_with_usage(
+            session,
+            task_id="tok-codex",
+            session_id="s-tok",
+            now=now,
+            status=TaskStatus.COMPLETED,
+            worker_type="codex",
+            constraints={"verification_commands": ["pytest"]},
+            verified=True,
+            usages=[
+                _token_usage(
+                    "att-tok-codex",
+                    "tok-codex",
+                    worker_type="codex",
+                    input_tokens=1000,
+                    cached=400,
+                    output_tokens=200,
+                    total=1200,
+                )
+            ],
+        )
         session.commit()
         report = aggregate_operational_window(session, window_days=30, as_of=now)
     agy = report.providers["antigravity"]
@@ -767,7 +789,17 @@ def test_operational_aggregator_computes_token_burn_and_cached_share(tmp_path: P
     assert agy.cost.total_tokens == 2000
     assert agy.cost.tokens_per_attempted_task == pytest.approx(1000.0)
     assert agy.cost.tokens_per_verified_delivery == pytest.approx(2000.0)
-    assert agy.cost.cached_input_share == pytest.approx(600 / 1500, abs=1e-4)
+    # Antigravity input_tokens excludes cache_read_tokens: 1500 uncached + 600 cached = 2100.
+    assert agy.cost.uncached_input_tokens == 1500
+    assert agy.cost.cached_input_tokens == 600
+    assert agy.cost.cached_input_share == pytest.approx(600 / 2100, abs=1e-4)
+
+    codex = report.providers["codex"]
+    # Codex input_tokens includes cached_input_tokens: 1000 total -> 600 uncached + 400 cached.
+    assert codex.cost.total_tokens == 1200
+    assert codex.cost.uncached_input_tokens == 600
+    assert codex.cost.cached_input_tokens == 400
+    assert codex.cost.cached_input_share == pytest.approx(0.4, abs=1e-4)
 
 
 def test_antigravity_usage_extracts_nested_stream_json_and_envelope_aliases() -> None:

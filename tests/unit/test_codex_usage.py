@@ -46,7 +46,14 @@ def test_records_available_usage_per_attempt_without_retaining_events(caplog):
         )
         assert (
             observer.observe(
-                _stream({"input_tokens": 2000, "cached_input_tokens": 1500, "output_tokens": 100}),
+                _stream(
+                    {
+                        "input_tokens": 2000,
+                        "cached_input_tokens": 1500,
+                        "output_tokens": 100,
+                        "reasoning_output_tokens": 40,
+                    }
+                ),
                 "completed",
                 0,
             )
@@ -60,6 +67,8 @@ def test_records_available_usage_per_attempt_without_retaining_events(caplog):
     assert second["task_id"] == "task-1"
     assert second["stage"] == "review"
     assert second["cached_input_share"] == 0.75
+    assert second["reasoning_output_tokens"] == 40
+    assert second["total_tokens"] == 2100
     assert second["estimated_standard_credits"] == pytest.approx(0.026875)
     assert [json.loads(line.message.removeprefix("codex_usage ")) for line in caplog.records] == [
         first,
@@ -159,3 +168,26 @@ def test_managed_codex_run_stores_usage_without_event_capture(
     assert usage["cost_unit"] == "standard_credits"
     assert usage["billed_usd"] is None
     assert usage["cached_input_share"] == 0.4
+    assert usage["total_tokens"] == 15
+
+
+def test_codex_extracts_reasoning_tokens_from_output_tokens_details() -> None:
+    observer = CodexUsageObserver(
+        WorkerRequest(task_text="Think", read_only=True, task_id="task-r"),
+        model="gpt-6-luna",
+        reasoning_effort="low",
+        keep_events=False,
+    )
+    stream = _stream(
+        {
+            "input_tokens": 100,
+            "cached_input_tokens": 20,
+            "output_tokens": 30,
+            "total_tokens": 130,
+            "output_tokens_details": {"reasoning_tokens": 12},
+        }
+    )
+    observer.observe(stream, "completed", 0)
+    record = observer.attempts[0]
+    assert record["reasoning_output_tokens"] == 12
+    assert record["total_tokens"] == 130
