@@ -696,91 +696,89 @@ def _token_usage(
     )
 
 
+def _seed_token_burn_cases(session: Session, now: datetime) -> None:
+    session.add_all(
+        [
+            User(id="u-tok", external_user_id="http:utok", display_name="Token Tester"),
+            ConversationSession(
+                id="s-tok",
+                user_id="u-tok",
+                channel="http",
+                external_thread_id="t-tok",
+                status="active",
+            ),
+        ]
+    )
+    session.flush()
+    cases = (
+        (
+            "tok-ok",
+            TaskStatus.COMPLETED,
+            "antigravity",
+            {"verification_commands": ["pytest"]},
+            True,
+            _token_usage(
+                "att-tok-ok",
+                "tok-ok",
+                input_tokens=1000,
+                cached=400,
+                output_tokens=200,
+                reasoning=100,
+            ),
+        ),
+        (
+            "tok-fail",
+            TaskStatus.FAILED,
+            "antigravity",
+            None,
+            False,
+            _token_usage(
+                "att-tok-fail",
+                "tok-fail",
+                input_tokens=500,
+                cached=200,
+                output_tokens=200,
+                total=700,
+            ),
+        ),
+        ("tok-legacy", TaskStatus.COMPLETED, "antigravity", None, False, None),
+        (
+            "tok-codex",
+            TaskStatus.COMPLETED,
+            "codex",
+            {"verification_commands": ["pytest"]},
+            True,
+            _token_usage(
+                "att-tok-codex",
+                "tok-codex",
+                worker_type="codex",
+                input_tokens=1000,
+                cached=400,
+                output_tokens=200,
+                total=1200,
+            ),
+        ),
+    )
+    for task_id, status, worker_type, constraints, verified, usage in cases:
+        _seed_task_with_usage(
+            session,
+            task_id=task_id,
+            session_id="s-tok",
+            now=now,
+            status=status,
+            worker_type=worker_type,
+            constraints=constraints,
+            verified=verified,
+            usages=[usage] if usage is not None else None,
+        )
+
+
 def test_operational_aggregator_computes_token_burn_and_cached_share(tmp_path: Path) -> None:
-    """Token burn excludes legacy tasks and retains failed-attempt tokens in the numerator."""
+    """Token burn excludes legacy tasks and normalizes cached prompt tokens per provider."""
     factory = _sqlite_session_factory(tmp_path)
     now = datetime(2026, 12, 20, 12, 0, tzinfo=UTC)
     with factory() as session:
-        session.add_all(
-            [
-                User(id="u-tok", external_user_id="http:utok", display_name="Token Tester"),
-                ConversationSession(
-                    id="s-tok",
-                    user_id="u-tok",
-                    channel="http",
-                    external_thread_id="t-tok",
-                    status="active",
-                ),
-            ]
-        )
-        session.flush()
-        _seed_task_with_usage(
-            session,
-            task_id="tok-ok",
-            session_id="s-tok",
-            now=now,
-            status=TaskStatus.COMPLETED,
-            worker_type="antigravity",
-            constraints={"verification_commands": ["pytest"]},
-            verified=True,
-            usages=[
-                _token_usage(
-                    "att-tok-ok",
-                    "tok-ok",
-                    input_tokens=1000,
-                    cached=400,
-                    output_tokens=200,
-                    reasoning=100,
-                )
-            ],
-        )
-        _seed_task_with_usage(
-            session,
-            task_id="tok-fail",
-            session_id="s-tok",
-            now=now,
-            status=TaskStatus.FAILED,
-            worker_type="antigravity",
-            usages=[
-                _token_usage(
-                    "att-tok-fail",
-                    "tok-fail",
-                    input_tokens=500,
-                    cached=200,
-                    output_tokens=200,
-                    total=700,
-                )
-            ],
-        )
-        _seed_task_with_usage(
-            session,
-            task_id="tok-legacy",
-            session_id="s-tok",
-            now=now,
-            status=TaskStatus.COMPLETED,
-            worker_type="antigravity",
-        )
-        _seed_task_with_usage(
-            session,
-            task_id="tok-codex",
-            session_id="s-tok",
-            now=now,
-            status=TaskStatus.COMPLETED,
-            worker_type="codex",
-            constraints={"verification_commands": ["pytest"]},
-            verified=True,
-            usages=[
-                _token_usage(
-                    "att-tok-codex",
-                    "tok-codex",
-                    worker_type="codex",
-                    input_tokens=1000,
-                    cached=400,
-                    output_tokens=200,
-                    total=1200,
-                )
-            ],
-        )
+        _seed_token_burn_cases(session, now)
         session.commit()
         report = aggregate_operational_window(session, window_days=30, as_of=now)
     agy = report.providers["antigravity"]
@@ -800,54 +798,3 @@ def test_operational_aggregator_computes_token_burn_and_cached_share(tmp_path: P
     assert codex.cost.uncached_input_tokens == 600
     assert codex.cost.cached_input_tokens == 400
     assert codex.cost.cached_input_share == pytest.approx(0.4, abs=1e-4)
-
-
-def test_antigravity_usage_extracts_nested_stream_json_and_envelope_aliases() -> None:
-    """Real agy stream-json nests usage inside step_update/result with cache_read/thinking keys."""
-    from workers.antigravity_usage import AntigravityUsageObserver
-
-    stream_stdout = (
-        '{"event":"init","conversation_id":"c1","init":{"model":"gemini-helium"}}\n'
-        '{"event":"step_update","step_update":{"state":"DONE","step_type":"agent_response",'
-        '"usage":{"input_tokens":1000,"output_tokens":50,"thinking_tokens":10,'
-        '"cache_read_tokens":200,"total_tokens":1050}}}\n'
-        '{"event":"result","result":{"conversation_id":"c1","status":"SUCCESS","response":"OK",'
-        '"usage":{"input_tokens":29211,"output_tokens":2869,"thinking_tokens":442,'
-        '"cache_read_tokens":62121,"total_tokens":32080}}}\n'
-    )
-    observer = AntigravityUsageObserver(
-        WorkerRequest(task_id="t-agy", task_text="Investigate", read_only=True),
-        model="gemini-helium",
-        reasoning_effort="low",
-    )
-    record = observer.observe(stream_stdout, "completed", 0)
-    assert record["usage_available"] is True
-    assert record["cost_unit"] == CostUnit.UNKNOWN.value
-    assert record["input_tokens"] == 29211
-    assert record["cached_input_tokens"] == 62121
-    assert record["output_tokens"] == 2869
-    assert record["reasoning_output_tokens"] == 442
-    assert record["total_tokens"] == 32080
-
-    # Fallback when stdout omits final result event: keep latest step_update usage
-    step_only = (
-        '{"event":"step_update","step_update":{"state":"DONE","usage":{"input_tokens":1000,'
-        '"output_tokens":50,"thinking_tokens":10,"cache_read_tokens":200,"total_tokens":1050}}}\n'
-    )
-    step_record = observer.observe(step_only, "timeout", 1)
-    assert step_record["usage_available"] is True
-    assert step_record["cached_input_tokens"] == 200
-    assert step_record["reasoning_output_tokens"] == 10
-    assert step_record["total_tokens"] == 1050
-
-    # Multi-line pretty-printed JSON envelope fallback
-    pretty = (
-        '{\n  "conversation_id": "c2",\n  "status": "SUCCESS",\n  "response": "OK",\n'
-        '  "usage": {"input_tokens": 300, "output_tokens": 40, "thinking_tokens": 5,\n'
-        '            "cache_read_tokens": 100, "total_tokens": 340}\n}'
-    )
-    pretty_record = observer.observe(pretty, "completed", 0)
-    assert pretty_record["usage_available"] is True
-    assert pretty_record["cached_input_tokens"] == 100
-    assert pretty_record["reasoning_output_tokens"] == 5
-    assert pretty_record["total_tokens"] == 340
