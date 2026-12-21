@@ -4,6 +4,7 @@ import { Link } from 'react-router-dom';
 import { api } from '../services/api';
 import type {
   ConfidenceInterval,
+  ProviderQuotaSnapshot,
   ReliabilityComparison,
   WorkerWindowMetrics,
 } from '../types/workerReliability';
@@ -61,6 +62,35 @@ function Comparison({ comparison }: { comparison: ReliabilityComparison }) {
         </p>
       )}
       {Object.keys(comparison.exclusion_reasons).length > 0 && <p>Excluded pairs {counts(comparison.exclusion_reasons)}</p>}
+    </div>
+  );
+}
+
+function QuotaStrip({ quotas }: { quotas: Record<string, ProviderQuotaSnapshot> }) {
+  return (
+    <div className="metrics-details-grid" aria-label="Subscription quotas">
+      {Object.entries(quotas).map(([name, quota]) => (
+        <div key={name} className="metric-detail-card card">
+          <h4>
+            {name} quota{quota.plan_type ? ` (${quota.plan_type})` : ''}
+          </h4>
+          {quota.status !== 'ok' ? (
+            <p>Unavailable{quota.reason ? ` (${humanize(quota.reason)})` : ''}</p>
+          ) : (
+            <dl>
+              {quota.windows.map((win) => (
+                <div key={`${win.bucket}-${win.label}`}>
+                  <dt>{win.bucket} · {win.label}</dt>
+                  <dd>
+                    {win.remaining_percent !== null ? `${win.remaining_percent.toFixed(0)}% remaining` : 'Unavailable'}
+                    {win.resets_at ? ` · resets ${new Date(win.resets_at).toLocaleString()}` : ''}
+                  </dd>
+                </div>
+              ))}
+            </dl>
+          )}
+        </div>
+      ))}
     </div>
   );
 }
@@ -175,6 +205,9 @@ export function WorkerReliabilitySection({ snapshotId }: { snapshotId?: string }
             {snapshot.policy_version && ` · Policy ${snapshot.policy_version}`}
             {snapshot.comparison_version && ` · Cohort ${snapshot.comparison_version}`}
           </p>
+          {snapshot.payload.quotas && Object.keys(snapshot.payload.quotas).length > 0 && (
+            <QuotaStrip quotas={snapshot.payload.quotas} />
+          )}
           <div role="group" aria-label="Live traffic window">
             <button aria-pressed={window === '30d'} onClick={() => setWindow('30d')}>30 days</button>
             <button aria-pressed={window === '90d'} onClick={() => setWindow('90d')}>90 days</button>

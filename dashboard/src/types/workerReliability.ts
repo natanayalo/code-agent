@@ -53,6 +53,23 @@ export interface ReliabilityComparison {
   candidate?: ArmCoverage;
 }
 
+export interface QuotaWindow {
+  bucket: string;
+  label: string;
+  window_kind: 'five_hour' | 'weekly' | 'other';
+  remaining_percent: number | null;
+  used_percent: number | null;
+  resets_at: string | null;
+}
+
+export interface ProviderQuotaSnapshot {
+  provider: string;
+  status: 'ok' | 'unavailable';
+  reason: string | null;
+  plan_type: string | null;
+  windows: QuotaWindow[];
+}
+
 export interface ReliabilitySnapshot {
   snapshot_id: string;
   comparison_version: string;
@@ -63,6 +80,7 @@ export interface ReliabilitySnapshot {
   payload: {
     operational?: Record<'30d' | '90d', { providers: Record<string, WorkerWindowMetrics> }>;
     comparison?: ReliabilityComparison;
+    quotas?: Record<string, ProviderQuotaSnapshot>;
   };
 }
 

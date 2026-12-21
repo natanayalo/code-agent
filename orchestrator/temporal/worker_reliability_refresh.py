@@ -28,6 +28,7 @@ from evaluation.worker_reliability_comparison import evaluate_paired_comparison
 from evaluation.worker_reliability_policy import WorkerReliabilityPolicy
 from orchestrator.worker_reliability_proposals import advance_reliability_review
 from repositories import WorkerReliabilityRepository, session_scope
+from workers.provider_quota import collect_provider_quotas
 
 if TYPE_CHECKING:
     from orchestrator.execution import TaskExecutionService
@@ -83,6 +84,7 @@ def refresh_worker_reliability(
                 comparison_version=version, task_type=policy.task_type, mode=policy.mode
             )
             comparison = evaluate_paired_comparison(pairs, policy=policy)
+            quotas = collect_provider_quotas()
             digest = hashlib.sha256(
                 (
                     comparison.evidence_digest
@@ -105,6 +107,7 @@ def refresh_worker_reliability(
                         name: report.model_dump(mode="json") for name, report in operational.items()
                     },
                     "comparison": comparison.model_dump(mode="json"),
+                    "quotas": quotas,
                 },
             )
             snapshot_id = result.id
