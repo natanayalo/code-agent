@@ -7,6 +7,8 @@ completed-task ledger; keep completed work here instead.
 
 ### Added
 
+- Feat: add read-only Antigravity and Codex subscription quota snapshots to Metrics ([#553](https://github.com/natanayalo/code-agent/pull/553))
+
 - Feat: default Antigravity to gemini-helium and add quota token burn + same-provider A/B ([#551](https://github.com/natanayalo/code-agent/pull/551))
 
 - Feat: add worker reliability and cost reporting ([#547](https://github.com/natanayalo/code-agent/pull/547))
