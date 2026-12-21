@@ -117,13 +117,14 @@ def build_api_auth_config_from_env(environ: Mapping[str, str] | None = None) -> 
         o.strip().rstrip("/").lower() for o in allowed_origins_str.split(",") if o.strip()
     ]
 
-    # Resolve overrides
-    cookie_secure_val = env.get(COOKIE_SECURE_ENV_VAR)
+    # Resolve overrides (treat blank/whitespace-only values as unset)
+    cookie_secure_raw = env.get(COOKIE_SECURE_ENV_VAR)
+    cookie_secure_val = cookie_secure_raw.strip() if cookie_secure_raw is not None else None
     cookie_secure_override = None
-    if cookie_secure_val is not None:
+    if cookie_secure_val:
         cookie_secure_override = cookie_secure_val.lower() in ("true", "1")
 
-    force_https = env.get(API_FORCE_HTTPS_ENV_VAR, "").lower() in ("true", "1")
+    force_https = env.get(API_FORCE_HTTPS_ENV_VAR, "").strip().lower() in ("true", "1")
     telegram_enabled = telegram_enabled_from_env(env)
 
     return ApiAuthConfig(

@@ -104,3 +104,34 @@ def test_redact_and_truncate_output_truncates():
     assert len(truncated) > 10
     assert truncated.startswith("aaaaaaaaaa")
     assert "TRUNCATED" in truncated
+
+
+def test_streaming_redactor_handles_chunk_boundaries_urls_and_dynamic_register():
+    from sandbox.redact import StreamingRedactor
+
+    secret = "super-sensitive-token-987654"
+    redactor = SecretRedactor([secret])
+    stream = StreamingRedactor(redactor)
+    payload = "x" * 140 + secret + "y" * 200
+    out = "".join(stream.push(ch) for ch in payload) + stream.flush()
+    assert secret not in out
+    assert "[REDACTED]" in out
+
+    # URL credentials split across chunks even with no SecretRedactor
+    url_stream = StreamingRedactor(None)
+    url_payload = "a" * 10 + "https://alice:hunter2@example.com/repo.git" + "b" * 200
+    url_out = "".join(url_stream.push(ch) for ch in url_payload) + url_stream.flush()
+    assert "hunter2" not in url_out
+    assert "https://****@example.com/repo.git" in url_out
+
+    # Dynamically registered secret is immediately honored
+    dyn_redactor = SecretRedactor()
+    dyn_stream = StreamingRedactor(dyn_redactor)
+    late_secret = "late-registered-secret-value-0001"
+    dyn_redactor.register(late_secret)
+    dyn_out = (
+        "".join(dyn_stream.push(ch) for ch in ("p" * 150 + late_secret + "q" * 200))
+        + dyn_stream.flush()
+    )
+    assert late_secret not in dyn_out
+    assert "[REDACTED]" in dyn_out

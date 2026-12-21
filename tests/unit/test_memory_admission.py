@@ -287,3 +287,26 @@ def test_custom_admission_defensive_against_legacy_non_dict_existing(session_fac
     assert result.decision_counts == {"update": 1}
     assert updated is not None
     assert updated.value == {"new_dict_key": "val"}
+
+
+def test_secret_rejection_scrubs_persisted_decision_payload(session_factory) -> None:
+    """Blocked secret candidates must not store raw secret values in admission decisions."""
+    from repositories.sqlalchemy_memory_admission import MemoryAdmissionDecisionRepository
+
+    raw_secret = "ghp_1234567890abcdefghijklmnop"  # gitleaks:allow
+    repo_url = "https://github.com/natanayalo/code-agent"
+    with session_scope(session_factory) as session:
+        candidate = MemoryCandidate(
+            category="project",
+            repo_url=repo_url,
+            memory_key="ci_notes",
+            value={"token": raw_secret, "nested": {"note": f"use {raw_secret}"}},
+            evidence=[f"saw {raw_secret} in log"],
+        )
+        result = CustomMemoryAdmissionService(session).admit_candidates(candidates=[candidate])
+        decisions = MemoryAdmissionDecisionRepository(session).list(repo_url=repo_url)
+
+    assert result.decision_counts == {"reject": 1}
+    assert len(decisions) == 1
+    assert raw_secret not in str(decisions[0].candidate_payload)
+    assert decisions[0].memory_key == "ci_notes"

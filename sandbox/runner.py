@@ -132,10 +132,7 @@ def _kill_docker_container(command: list[str]) -> None:
             timeout=10,
         )
     except (OSError, subprocess.TimeoutExpired):
-        logger.warning(
-            "Failed to stop docker container after sandbox error",
-            extra={"container_name": container_name},
-        )
+        logger.warning("Failed to stop docker container after sandbox error")
 
 
 _read_stream_bounded = read_stream_bounded
@@ -241,7 +238,7 @@ def _run_docker_command(
             stderr=subprocess.PIPE,
         )
     except OSError as exc:
-        cmd_str = _mask_url_credentials(shlex.join(command))
+        cmd_str = sanitize_command(shlex.join(command), redactor)
         raise DockerSandboxRunnerError(
             f"Failed to start Docker sandbox command ({cmd_str}): {exc}"
         ) from exc
@@ -250,13 +247,18 @@ def _run_docker_command(
         proc,
         command,
         timeout,
+        redactor=redactor,
     )
 
     if limit_exceeded_flag:
         _kill_docker_container(command)
-        cmd_str = _mask_url_credentials(shlex.join(command))
-        stdout_str = _decode_bounded(stdout_buf, MAX_OUTPUT_SIZE_BYTES)
-        stderr_str = _decode_bounded(stderr_buf, MAX_OUTPUT_SIZE_BYTES)
+        cmd_str = sanitize_command(shlex.join(command), redactor)
+        stdout_str = redact_and_truncate_output(
+            _decode_bounded(stdout_buf, MAX_OUTPUT_SIZE_BYTES), redactor=redactor
+        )
+        stderr_str = redact_and_truncate_output(
+            _decode_bounded(stderr_buf, MAX_OUTPUT_SIZE_BYTES), redactor=redactor
+        )
         msg = (
             f"Docker sandbox output limit exceeded ({MAX_OUTPUT_SIZE_BYTES} bytes) "
             f"for command ({cmd_str}). Partial output:\n"
@@ -283,6 +285,8 @@ def _capture_output_with_threads(
     proc: subprocess.Popen[bytes],
     command: list[str],
     timeout: float | None,
+    *,
+    redactor: SecretRedactor | None = None,
 ) -> tuple[bytearray, bytearray, bool]:
     stdout_buf: bytearray = bytearray()
     stderr_buf: bytearray = bytearray()
@@ -340,7 +344,9 @@ def _capture_output_with_threads(
     try:
         proc.wait(timeout=timeout)
     except subprocess.TimeoutExpired as exc:
-        _handle_sandbox_timeout(exc, proc, command, timeout, stdout_buf, stderr_buf)
+        _handle_sandbox_timeout(
+            exc, proc, command, timeout, stdout_buf, stderr_buf, redactor=redactor
+        )
     finally:
         _join_threads()
 
@@ -354,16 +360,19 @@ def _handle_sandbox_timeout(
     timeout: float | None,
     stdout_buf: bytearray,
     stderr_buf: bytearray,
+    *,
+    redactor: SecretRedactor | None = None,
 ) -> None:
     proc.kill()
     proc.wait()
     _kill_docker_container(command)
 
-    cmd_str = _mask_url_credentials(shlex.join(command))
+    cmd_str = sanitize_command(shlex.join(command), redactor)
 
     def _tail(buf: bytearray) -> str:
         tail_bytes = buf[-1024:] if len(buf) > 1024 else buf
         tail = tail_bytes.decode("utf-8", errors="replace").strip()
+        tail = redact_and_truncate_output(tail, redactor=redactor)
         return f"... (tail of captured prefix)\n{tail}" if len(buf) > 1024 else tail
 
     stdout_tail = _tail(stdout_buf)
