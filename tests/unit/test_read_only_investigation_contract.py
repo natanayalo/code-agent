@@ -253,3 +253,35 @@ def test_same_provider_policy_submission_and_blinding():
     sent_payload = reviewer.review_blinded_answer.call_args.args[0]
     assert "gpt-6-luna" not in sent_payload
     assert "gpt-6.2-sol" not in sent_payload
+
+
+def test_local_evaluator_endpoint_omits_openrouter_provider_and_api_key():
+    manifest = _manifest()
+
+    def reply(request: httpx.Request) -> httpx.Response:
+        assert request.url == httpx.URL("http://127.0.0.1:18123/v1/chat/completions")
+        assert "authorization" not in request.headers
+        payload = json.loads(request.content)
+        assert payload["model"] == "rubric-model"
+        assert "provider" not in payload
+        return httpx.Response(
+            200,
+            json={
+                "model": "rubric-model",
+                "choices": [{"message": {"content": '{"passed":true,"blocking_findings":[]}'}}],
+            },
+        )
+
+    with httpx.Client(transport=httpx.MockTransport(reply)) as http:
+        client = OpenRouterNeutralReviewerClient(
+            api_key="",
+            base_url="http://127.0.0.1:18123/v1",
+            httpx_client=http,
+        )
+        result = client.review_blinded_answer(
+            "Anonymous answer",
+            manifest.evaluator,
+            system_prompt=RUBRIC_SYSTEM_PROMPT,
+        )
+    assert result.passed is True
+    assert result.evaluator_identity_status == "verified"

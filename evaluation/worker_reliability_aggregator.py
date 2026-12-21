@@ -68,6 +68,8 @@ class ProviderCostSummary(BaseModel):
     total_tokens: int | None = None
     tokens_per_attempted_task: float | None = None
     tokens_per_verified_delivery: float | None = None
+    uncached_input_tokens: int | None = None
+    cached_input_tokens: int | None = None
     cached_input_share: float | None = None
 
 
@@ -245,11 +247,27 @@ def _row_total_tokens(row: WorkerAttemptUsage) -> int | None:
     return None
 
 
+def _normalized_prompt_tokens(row: WorkerAttemptUsage) -> tuple[int, int] | None:
+    """Return (uncached_input, cached_input) normalized across provider cache conventions."""
+    if row.input_tokens is None or row.cached_input_tokens is None:
+        return None
+    input_tokens = int(row.input_tokens)
+    cached_tokens = int(row.cached_input_tokens)
+    if input_tokens < 0 or cached_tokens < 0:
+        return None
+    # Antigravity reports input_tokens exclusive of cache_read_tokens; Codex includes cached reads.
+    if row.worker_type == "antigravity":
+        return input_tokens, cached_tokens
+    if cached_tokens > input_tokens:
+        return None
+    return input_tokens - cached_tokens, cached_tokens
+
+
 def _summarize_token_burn(
     task_cost_records: list[tuple[bool, list[WorkerAttemptUsage]]],
     usages: list[WorkerAttemptUsage],
-) -> tuple[int | None, float | None, float | None, float | None]:
-    """Compute token burn across token-complete tasks and cached share across input rows."""
+) -> tuple[int | None, float | None, float | None, float | None, int | None, int | None]:
+    """Compute token burn across token-complete tasks and normalized prompt cache breakdown."""
     complete_total = 0
     complete_tasks = 0
     complete_verified = 0
@@ -261,24 +279,28 @@ def _summarize_token_burn(
             complete_tasks += 1
             complete_verified += int(is_verified)
             complete_total += sum(val for val in row_totals if val is not None)
+    uncached_input = 0
     cached_input = 0
-    total_input = 0
+    has_prompt_breakdown = False
     for row in usages:
-        if (
-            row.input_tokens is not None
-            and row.input_tokens > 0
-            and row.cached_input_tokens is not None
-        ):
-            total_input += int(row.input_tokens)
-            cached_input += int(row.cached_input_tokens)
-    cached_share = round(cached_input / total_input, 4) if total_input > 0 else None
+        normalized = _normalized_prompt_tokens(row)
+        if normalized is not None:
+            has_prompt_breakdown = True
+            uncached_input += normalized[0]
+            cached_input += normalized[1]
+    total_prompt = uncached_input + cached_input
+    cached_share = round(cached_input / total_prompt, 4) if total_prompt > 0 else None
+    uncached_out = uncached_input if has_prompt_breakdown else None
+    cached_out = cached_input if has_prompt_breakdown else None
     if complete_tasks == 0:
-        return None, None, None, cached_share
+        return None, None, None, cached_share, uncached_out, cached_out
     return (
         complete_total,
         round(complete_total / complete_tasks, 2),
         round(complete_total / complete_verified, 2) if complete_verified > 0 else None,
         cached_share,
+        uncached_out,
+        cached_out,
     )
 
 
@@ -319,9 +341,14 @@ def _summarize_provider_costs(
     else:
         dominant_unit = CostUnit.UNKNOWN.value
 
-    total_tokens, tokens_per_attempt, tokens_per_verified, cached_share = _summarize_token_burn(
-        task_cost_records, usages
-    )
+    (
+        total_tokens,
+        tokens_per_attempt,
+        tokens_per_verified,
+        cached_share,
+        uncached_input_tokens,
+        cached_input_tokens,
+    ) = _summarize_token_burn(task_cost_records, usages)
     return ProviderCostSummary(
         total_attempts=total_attempts,
         usage_available_attempts=usage_avail,
@@ -342,6 +369,8 @@ def _summarize_provider_costs(
         total_tokens=total_tokens,
         tokens_per_attempted_task=tokens_per_attempt,
         tokens_per_verified_delivery=tokens_per_verified,
+        uncached_input_tokens=uncached_input_tokens,
+        cached_input_tokens=cached_input_tokens,
         cached_input_share=cached_share,
     )
 

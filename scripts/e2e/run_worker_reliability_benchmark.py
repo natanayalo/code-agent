@@ -6,6 +6,7 @@ import argparse
 import hashlib
 import os
 from pathlib import Path
+from urllib.parse import urlparse
 
 import httpx
 from sqlalchemy import create_engine
@@ -20,6 +21,11 @@ from evaluation.read_only_investigation_runner import DisposableInvestigationRun
 from repositories import create_session_factory, session_scope
 
 
+def _is_loopback_url(url: str) -> bool:
+    host = (urlparse(url).hostname or "").lower()
+    return host in {"127.0.0.1", "localhost", "::1", "host.docker.internal"}
+
+
 def _run(args: argparse.Namespace) -> None:
     manifest = InvestigationManifest.model_validate_json(args.manifest.read_bytes())
     if not 0 <= args.start < (args.stop or len(manifest.cases)) <= len(manifest.cases):
@@ -28,6 +34,10 @@ def _run(args: argparse.Namespace) -> None:
         raise FileExistsError(f"Publication already exists at {args.output}")
     if not args.ack_disposable_stack:
         raise ValueError("--ack-disposable-stack is required for benchmark execution.")
+    evaluator_url = args.evaluator_base_url.rstrip("/")
+    api_key_eval = os.environ.get("OPENROUTER_API_KEY", "")
+    if not api_key_eval and not _is_loopback_url(evaluator_url):
+        raise KeyError("OPENROUTER_API_KEY is required for non-loopback evaluator endpoints.")
     memory = DisposableDbMemoryIsolationManager(os.environ["WORKER_RELIABILITY_DISPOSABLE_DB_URL"])
     api_key = os.environ["WORKER_RELIABILITY_DISPOSABLE_API_TOKEN"]
     with (
@@ -43,7 +53,8 @@ def _run(args: argparse.Namespace) -> None:
             workspace_root=args.workspace_root,
             manifest=manifest,
             reviewer=OpenRouterNeutralReviewerClient(
-                api_key=os.environ["OPENROUTER_API_KEY"],
+                api_key=api_key_eval,
+                base_url=evaluator_url,
                 httpx_client=evaluator,
             ),
         )
@@ -76,6 +87,7 @@ def main() -> None:
     run.add_argument("--fixture", required=True, type=Path)
     run.add_argument("--workspace-root", required=True, type=Path)
     run.add_argument("--api-url", required=True)
+    run.add_argument("--evaluator-base-url", default="https://openrouter.ai/api/v1")
     run.add_argument("--output", required=True, type=Path)
     run.add_argument("--start", type=int, default=0)
     run.add_argument("--stop", type=int)

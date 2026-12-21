@@ -43,9 +43,20 @@ def _usage_counts(usage: dict[str, Any], model: str) -> dict[str, int | float]:
     input_tokens = _token_count(usage, "input_tokens")
     cached_input = _token_count(usage, "cached_input_tokens")
     output_tokens = _token_count(usage, "output_tokens")
+    reasoning_output = _token_count(usage, "reasoning_output_tokens")
+    if reasoning_output is None and isinstance(usage.get("output_tokens_details"), dict):
+        reasoning_output = _token_count(usage["output_tokens_details"], "reasoning_tokens")
+    total_tokens = _token_count(usage, "total_tokens")
+    if total_tokens is None and input_tokens is not None and output_tokens is not None:
+        total_tokens = input_tokens + output_tokens
     counts: dict[str, int | float] = {
         name: value
-        for name, value in (("input_tokens", input_tokens), ("output_tokens", output_tokens))
+        for name, value in (
+            ("input_tokens", input_tokens),
+            ("output_tokens", output_tokens),
+            ("reasoning_output_tokens", reasoning_output),
+            ("total_tokens", total_tokens),
+        )
         if value is not None
     }
     if cached_input is None or input_tokens is None or cached_input > input_tokens:

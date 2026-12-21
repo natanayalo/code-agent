@@ -673,6 +673,7 @@ def _token_usage(
     attempt_id: str,
     task_id: str,
     *,
+    worker_type: str = "antigravity",
     input_tokens: int,
     cached: int,
     output_tokens: int,
@@ -682,7 +683,7 @@ def _token_usage(
     return WorkerAttemptUsage(
         attempt_id=attempt_id,
         task_id=task_id,
-        worker_type="antigravity",
+        worker_type=worker_type,
         stage=CanonicalStage.INVESTIGATION,
         traffic_source=TrafficSource.LIVE,
         usage_available=True,
@@ -695,70 +696,89 @@ def _token_usage(
     )
 
 
+def _seed_token_burn_cases(session: Session, now: datetime) -> None:
+    session.add_all(
+        [
+            User(id="u-tok", external_user_id="http:utok", display_name="Token Tester"),
+            ConversationSession(
+                id="s-tok",
+                user_id="u-tok",
+                channel="http",
+                external_thread_id="t-tok",
+                status="active",
+            ),
+        ]
+    )
+    session.flush()
+    cases = (
+        (
+            "tok-ok",
+            TaskStatus.COMPLETED,
+            "antigravity",
+            {"verification_commands": ["pytest"]},
+            True,
+            _token_usage(
+                "att-tok-ok",
+                "tok-ok",
+                input_tokens=1000,
+                cached=400,
+                output_tokens=200,
+                reasoning=100,
+            ),
+        ),
+        (
+            "tok-fail",
+            TaskStatus.FAILED,
+            "antigravity",
+            None,
+            False,
+            _token_usage(
+                "att-tok-fail",
+                "tok-fail",
+                input_tokens=500,
+                cached=200,
+                output_tokens=200,
+                total=700,
+            ),
+        ),
+        ("tok-legacy", TaskStatus.COMPLETED, "antigravity", None, False, None),
+        (
+            "tok-codex",
+            TaskStatus.COMPLETED,
+            "codex",
+            {"verification_commands": ["pytest"]},
+            True,
+            _token_usage(
+                "att-tok-codex",
+                "tok-codex",
+                worker_type="codex",
+                input_tokens=1000,
+                cached=400,
+                output_tokens=200,
+                total=1200,
+            ),
+        ),
+    )
+    for task_id, status, worker_type, constraints, verified, usage in cases:
+        _seed_task_with_usage(
+            session,
+            task_id=task_id,
+            session_id="s-tok",
+            now=now,
+            status=status,
+            worker_type=worker_type,
+            constraints=constraints,
+            verified=verified,
+            usages=[usage] if usage is not None else None,
+        )
+
+
 def test_operational_aggregator_computes_token_burn_and_cached_share(tmp_path: Path) -> None:
-    """Token burn excludes legacy tasks and retains failed-attempt tokens in the numerator."""
+    """Token burn excludes legacy tasks and normalizes cached prompt tokens per provider."""
     factory = _sqlite_session_factory(tmp_path)
     now = datetime(2026, 12, 20, 12, 0, tzinfo=UTC)
     with factory() as session:
-        session.add_all(
-            [
-                User(id="u-tok", external_user_id="http:utok", display_name="Token Tester"),
-                ConversationSession(
-                    id="s-tok",
-                    user_id="u-tok",
-                    channel="http",
-                    external_thread_id="t-tok",
-                    status="active",
-                ),
-            ]
-        )
-        session.flush()
-        _seed_task_with_usage(
-            session,
-            task_id="tok-ok",
-            session_id="s-tok",
-            now=now,
-            status=TaskStatus.COMPLETED,
-            worker_type="antigravity",
-            constraints={"verification_commands": ["pytest"]},
-            verified=True,
-            usages=[
-                _token_usage(
-                    "att-tok-ok",
-                    "tok-ok",
-                    input_tokens=1000,
-                    cached=400,
-                    output_tokens=200,
-                    reasoning=100,
-                )
-            ],
-        )
-        _seed_task_with_usage(
-            session,
-            task_id="tok-fail",
-            session_id="s-tok",
-            now=now,
-            status=TaskStatus.FAILED,
-            worker_type="antigravity",
-            usages=[
-                _token_usage(
-                    "att-tok-fail",
-                    "tok-fail",
-                    input_tokens=500,
-                    cached=200,
-                    output_tokens=200,
-                    total=700,
-                )
-            ],
-        )
-        _seed_task_with_usage(
-            session,
-            task_id="tok-legacy",
-            session_id="s-tok",
-            now=now,
-            status=TaskStatus.COMPLETED,
-            worker_type="antigravity",
-        )
+        _seed_token_burn_cases(session, now)
         session.commit()
         report = aggregate_operational_window(session, window_days=30, as_of=now)
     agy = report.providers["antigravity"]
@@ -767,4 +787,14 @@ def test_operational_aggregator_computes_token_burn_and_cached_share(tmp_path: P
     assert agy.cost.total_tokens == 2000
     assert agy.cost.tokens_per_attempted_task == pytest.approx(1000.0)
     assert agy.cost.tokens_per_verified_delivery == pytest.approx(2000.0)
-    assert agy.cost.cached_input_share == pytest.approx(600 / 1500, abs=1e-4)
+    # Antigravity input_tokens excludes cache_read_tokens: 1500 uncached + 600 cached = 2100.
+    assert agy.cost.uncached_input_tokens == 1500
+    assert agy.cost.cached_input_tokens == 600
+    assert agy.cost.cached_input_share == pytest.approx(600 / 2100, abs=1e-4)
+
+    codex = report.providers["codex"]
+    # Codex input_tokens includes cached_input_tokens: 1000 total -> 600 uncached + 400 cached.
+    assert codex.cost.total_tokens == 1200
+    assert codex.cost.uncached_input_tokens == 600
+    assert codex.cost.cached_input_tokens == 400
+    assert codex.cost.cached_input_share == pytest.approx(0.4, abs=1e-4)

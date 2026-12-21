@@ -193,6 +193,8 @@ class OpenRouterNeutralReviewerClient:
         payload = _build_completion_payload(
             model_name, user_prompt, manifest.budget.max_tokens, system_prompt
         )
+        if self._is_local_endpoint():
+            payload.pop("provider", None)
         max_retries = 5
         last_error = None
         for attempt in range(max_retries + 1):

@@ -196,3 +196,40 @@ def test_filter_cohort_pairs_orders_numeric_prefixes_and_recorded_at_determinist
         "pair-2",
         "pair-10",
     ]
+
+
+def test_policy_from_env_reads_os_environ_and_isolates_explicit_overrides(monkeypatch):
+    """from_env(None) uses os.environ; explicit overrides ignore unrelated stage env changes."""
+    for key in (
+        "CODE_AGENT_WORKER_RELIABILITY_BASELINE_MODEL",
+        "CODE_AGENT_WORKER_RELIABILITY_BASELINE_EFFORT",
+        "CODE_AGENT_WORKER_RELIABILITY_CANDIDATE_MODEL",
+        "CODE_AGENT_WORKER_RELIABILITY_CANDIDATE_EFFORT",
+    ):
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setenv("CODE_AGENT_CODEX_INVESTIGATION_MODEL", "gpt-6-luna")
+    monkeypatch.setenv("CODE_AGENT_CODEX_INVESTIGATION_REASONING_EFFORT", "high")
+    monkeypatch.setenv("CODE_AGENT_ANTIGRAVITY_MODEL", "gemini-helium")
+    monkeypatch.setenv("CODE_AGENT_ANTIGRAVITY_REASONING_EFFORT", "medium")
+    default_high = WorkerReliabilityPolicy.from_env()
+    assert default_high.stage_configs["codex"]["investigation"].reasoning_effort == "high"
+    assert default_high.stage_configs["antigravity"]["investigation"].reasoning_effort == "medium"
+
+    monkeypatch.setenv("CODE_AGENT_CODEX_INVESTIGATION_REASONING_EFFORT", "xhigh")
+    monkeypatch.setenv("CODE_AGENT_ANTIGRAVITY_REASONING_EFFORT", "high")
+    default_changed = WorkerReliabilityPolicy.from_env()
+    assert default_high.comparison_version != default_changed.comparison_version
+
+    monkeypatch.setenv("CODE_AGENT_WORKER_RELIABILITY_BASELINE_MODEL", "gpt-6-luna")
+    monkeypatch.setenv("CODE_AGENT_WORKER_RELIABILITY_BASELINE_EFFORT", "low")
+    monkeypatch.setenv("CODE_AGENT_WORKER_RELIABILITY_CANDIDATE_MODEL", "gemini-helium")
+    monkeypatch.setenv("CODE_AGENT_WORKER_RELIABILITY_CANDIDATE_EFFORT", "low")
+    override_a = WorkerReliabilityPolicy.from_env()
+
+    monkeypatch.setenv("CODE_AGENT_CODEX_INVESTIGATION_REASONING_EFFORT", "low")
+    monkeypatch.setenv("CODE_AGENT_ANTIGRAVITY_REASONING_EFFORT", "xhigh")
+    override_b = WorkerReliabilityPolicy.from_env()
+    assert override_a.comparison_version == override_b.comparison_version
+
+    monkeypatch.setenv("CODE_AGENT_WORKER_RELIABILITY_BASELINE_EFFORT", "medium")
+    assert WorkerReliabilityPolicy.from_env().comparison_version != override_a.comparison_version

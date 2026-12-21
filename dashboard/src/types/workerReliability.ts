@@ -9,6 +9,8 @@ interface OperationalCost {
   total_tokens?: number | null;
   tokens_per_attempted_task?: number | null;
   tokens_per_verified_delivery?: number | null;
+  uncached_input_tokens?: number | null;
+  cached_input_tokens?: number | null;
   cached_input_share?: number | null;
 }
 
