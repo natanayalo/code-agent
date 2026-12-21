@@ -19,6 +19,7 @@ _TOKEN_KEY_MAP: dict[str, tuple[str, ...]] = {
     "cached_input_tokens": (
         "cached_input_tokens",
         "cached_tokens",
+        "cache_read_tokens",
         "cachedContentTokenCount",
     ),
     "output_tokens": (
@@ -30,6 +31,7 @@ _TOKEN_KEY_MAP: dict[str, tuple[str, ...]] = {
     "reasoning_output_tokens": (
         "reasoning_output_tokens",
         "reasoning_tokens",
+        "thinking_tokens",
         "thoughtsTokenCount",
     ),
     "total_tokens": ("total_tokens", "totalTokenCount"),
@@ -68,7 +70,7 @@ def _extract_tokens_from_mapping(payload: Mapping[str, Any]) -> dict[str, int]:
     return extracted
 
 
-def _extract_candidate_usage_dict(event: Mapping[str, Any]) -> dict[str, int]:
+def _extract_direct_usage_dict(event: Mapping[str, Any]) -> dict[str, int]:
     nested_keys = ("usage", "usageMetadata", "token_usage", "stats")
     for key in nested_keys:
         nested = event.get(key)
@@ -81,6 +83,19 @@ def _extract_candidate_usage_dict(event: Mapping[str, Any]) -> dict[str, int]:
                 agg = _aggregate_model_stats(nested_models)
                 if agg:
                     return agg
+    return {}
+
+
+def _extract_candidate_usage_dict(event: Mapping[str, Any]) -> dict[str, int]:
+    direct = _extract_direct_usage_dict(event)
+    if direct:
+        return direct
+    for envelope_key in ("result", "step_update"):
+        envelope = event.get(envelope_key)
+        if isinstance(envelope, Mapping):
+            tokens = _extract_direct_usage_dict(envelope) or _extract_tokens_from_mapping(envelope)
+            if tokens:
+                return tokens
     return _extract_tokens_from_mapping(event)
 
 
@@ -99,8 +114,9 @@ def _aggregate_model_stats(models_payload: Mapping[str, Any]) -> dict[str, int]:
 
 def parse_antigravity_stream_json_tokens(stdout: str) -> dict[str, int]:
     """Extract the final token-count snapshot from Antigravity stream-json stdout."""
+    text = stdout or ""
     latest_tokens: dict[str, int] = {}
-    for raw_line in (stdout or "").splitlines():
+    for raw_line in text.splitlines():
         line = raw_line.strip()
         if not line or not line.startswith("{"):
             continue
@@ -113,6 +129,15 @@ def parse_antigravity_stream_json_tokens(stdout: str) -> dict[str, int]:
         tokens = _extract_candidate_usage_dict(event)
         if tokens:
             latest_tokens = tokens
+    if not latest_tokens:
+        stripped = text.strip()
+        if stripped.startswith("{"):
+            try:
+                envelope = json.loads(stripped)
+            except json.JSONDecodeError:
+                envelope = None
+            if isinstance(envelope, Mapping):
+                latest_tokens = _extract_candidate_usage_dict(envelope)
     return latest_tokens
 
 

@@ -137,6 +137,16 @@ class WorkerReliabilityPolicy(StrictPolicyModel):
     @property
     def comparison_version(self) -> str:
         """Deterministic cohort version changing on any model, effort, pricing, or rule edit."""
+        same_provider = self.baseline_worker == self.candidate_worker
+        overridden: set[str] = set()
+        if self.baseline_identity_override is not None and (
+            not same_provider or self.candidate_identity_override is not None
+        ):
+            overridden.add(self.baseline_worker)
+        if self.candidate_identity_override is not None and (
+            not same_provider or self.baseline_identity_override is not None
+        ):
+            overridden.add(self.candidate_worker)
         canonical: dict[str, Any] = {
             "policy_version": self.policy_version,
             "task_type": self.task_type,
@@ -146,6 +156,7 @@ class WorkerReliabilityPolicy(StrictPolicyModel):
             "stage_configs": {
                 provider: {stage: ident.model_dump(mode="json") for stage, ident in stages.items()}
                 for provider, stages in sorted(self.stage_configs.items())
+                if provider not in overridden
             },
             "pricing_version": dict(sorted(self.pricing_version.items())),
             "thresholds": self.thresholds.model_dump(mode="json"),
@@ -249,7 +260,7 @@ class WorkerReliabilityPolicy(StrictPolicyModel):
             candidate_worker=resolved_candidate,
             baseline_identity_override=resolved_b_override,
             candidate_identity_override=resolved_c_override,
-            stage_configs=build_default_stage_configs(env),
+            stage_configs=build_default_stage_configs(source),
             prompt_set_digest=prompt_set_digest
             or source.get("CODE_AGENT_WORKER_RELIABILITY_PROMPT_DIGEST", "default-prompts-v1"),
             acceptance_rules_digest=acceptance_rules_digest
