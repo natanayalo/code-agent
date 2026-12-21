@@ -314,6 +314,8 @@ completed-task ledger; keep completed work here instead.
 
 ### Fixed
 
+- Fix: resolve 7 latent security, redaction, concurrency, and UI bugs ([#554](https://github.com/natanayalo/code-agent/pull/554))
+
 - Fix: capture nested agy usage tokens, isolate policy overrides, and support local evaluator endpoints ([#552](https://github.com/natanayalo/code-agent/pull/552))
 
 - Fix: harden worker reliability cost math, review handoff, and UI ([#548](https://github.com/natanayalo/code-agent/pull/548))
