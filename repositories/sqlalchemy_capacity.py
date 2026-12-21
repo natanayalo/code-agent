@@ -43,15 +43,15 @@ class ExecutionCapacityPermitRepository:
             for item in permits
         ):
             return False
-        permit: ExecutionCapacityPermit | None = None
-        for item in permits:
-            if (
-                (item.lease_owner == owner and item.lease_token == token)
-                or item.lease_expires_at is None
-                or _is_expired(item.lease_expires_at, now)
-            ):
-                permit = item
-                break
+        permit = next(
+            (item for item in permits if item.lease_owner == owner and item.lease_token == token),
+            None,
+        )
+        if permit is None:
+            for item in permits:
+                if item.lease_expires_at is None or _is_expired(item.lease_expires_at, now):
+                    permit = item
+                    break
         if permit is None:
             return False
         permit.lease_owner = owner
@@ -77,18 +77,21 @@ class ExecutionCapacityPermitRepository:
 
     def release(self, *, owner: str, token: str) -> bool:
         """Release only the exact acquisition that previously claimed a slot."""
-        permit = self.session.scalar(
-            select(ExecutionCapacityPermit).where(
-                ExecutionCapacityPermit.lease_owner == owner,
-                ExecutionCapacityPermit.lease_token == token,
+        permits = list(
+            self.session.scalars(
+                select(ExecutionCapacityPermit).where(
+                    ExecutionCapacityPermit.lease_owner == owner,
+                    ExecutionCapacityPermit.lease_token == token,
+                )
             )
         )
-        if permit is not None:
+        if not permits:
+            return False
+        for permit in permits:
             permit.lease_owner = None
             permit.lease_token = None
             permit.lease_expires_at = None
-            return True
-        return False
+        return True
 
 
 def _is_expired(expires_at: datetime | None, now: datetime) -> bool:

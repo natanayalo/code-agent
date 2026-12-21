@@ -653,3 +653,21 @@ def test_run_shared_self_review_fix_loop_runs_fix_pass_and_merges_artifacts(
     assert lint_result["status"] == "warning"
     assert lint_result["errors"] == ["second pass warning"]
     assert lint_artifacts == []
+
+
+def test_merge_budget_ledgers_accumulates_failed_attempts_and_extracts_nested_json() -> None:
+    from workers.cli_runtime import CliRuntimeBudgetLedger
+    from workers.self_review import _extract_json_object, merge_budget_ledgers
+
+    first = CliRuntimeBudgetLedger(
+        max_iterations=10, failed_command_attempts={"pytest": 2, "ruff": 1}
+    )
+    second = CliRuntimeBudgetLedger(
+        max_iterations=10, failed_command_attempts={"pytest": 3, "mypy": 1}
+    )
+    merge_budget_ledgers(first, second)
+    assert first.failed_command_attempts == {"pytest": 5, "ruff": 1, "mypy": 1}
+
+    nested = 'prefix {not json {"outcome": "no_findings", "findings": []}} suffix'
+    extracted = _extract_json_object(nested)
+    assert extracted == '{"outcome": "no_findings", "findings": []}'

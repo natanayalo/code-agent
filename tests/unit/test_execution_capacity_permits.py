@@ -58,3 +58,19 @@ def test_execution_capacity_permit_does_not_renew_after_expiry() -> None:
         permit = session.query(ExecutionCapacityPermit).filter_by(lease_owner="node-a").one()
         permit.lease_expires_at = utc_now() - timedelta(seconds=1)
         assert not permits.heartbeat(owner="node-a", token="attempt-a")
+
+
+def test_execution_capacity_permit_reclaim_prefers_owned_slot_over_free_slot() -> None:
+    """Idempotent re-claim by (owner, token) on slot 1 must not also take free slot 0."""
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    session_factory = sessionmaker(bind=engine)
+    with session_factory.begin() as session:
+        permits = ExecutionCapacityPermitRepository(session)
+        assert permits.claim(queue_name="code-agent-codex", owner="node-a", token="tok-a")
+        assert permits.claim(queue_name="code-agent-codex", owner="node-b", token="tok-b")
+        assert permits.release(owner="node-a", token="tok-a")
+        assert permits.claim(queue_name="code-agent-codex", owner="node-b", token="tok-b")
+        held = session.query(ExecutionCapacityPermit).filter_by(lease_owner="node-b").all()
+        assert len(held) == 1
+        assert permits.claim(queue_name="code-agent-codex", owner="node-c", token="tok-c")

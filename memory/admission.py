@@ -274,10 +274,26 @@ class CustomMemoryAdmissionService(MemoryAdmissionService):
         return proposal.id
 
     def _record_decision(self, result: MemoryAdmissionResult) -> None:
+        candidate_payload = result.candidate.model_dump(mode="json")
+        if _contains_secret(result.candidate):
+            scrubbed = _redact_secret_value(candidate_payload.get("value"))
+            candidate_payload = {
+                **candidate_payload,
+                "value": scrubbed if isinstance(scrubbed, dict) else {"redacted": "[REDACTED]"},
+                "evidence": [
+                    _redact_secret_value(item) for item in candidate_payload.get("evidence", [])
+                ],
+            }
+            if isinstance(candidate_payload.get("source"), str):
+                candidate_payload["source"] = _redact_secret_value(candidate_payload["source"])
+            if _SECRET_KEY_PATTERN.search(
+                str(candidate_payload.get("memory_key") or "")
+            ) and isinstance(candidate_payload["value"], dict):
+                candidate_payload["value"] = dict.fromkeys(candidate_payload["value"], "[REDACTED]")
         MemoryAdmissionDecisionRepository(self.session).create(
             category=result.candidate.category,
             memory_key=result.candidate.memory_key.strip(),
-            candidate_payload=result.candidate.model_dump(mode="json"),
+            candidate_payload=candidate_payload,
             decision=result.decision,
             risk_level=result.risk_level,
             reason=result.reason,
@@ -299,6 +315,26 @@ class CustomMemoryAdmissionService(MemoryAdmissionService):
 
 def _candidate_text(candidate: MemoryCandidate) -> str:
     return f"{candidate.memory_key} {candidate.value} {candidate.source or ''}"
+
+
+def _redact_secret_value(value: Any) -> Any:
+    if isinstance(value, str):
+        redacted = value
+        for pattern in _SECRET_VALUE_PATTERNS:
+            redacted = pattern.sub("[REDACTED]", redacted)
+        return redacted
+    if isinstance(value, dict):
+        return {
+            key: (
+                "[REDACTED]"
+                if _SECRET_KEY_PATTERN.search(str(key).strip()) and _has_non_placeholder_value(item)
+                else _redact_secret_value(item)
+            )
+            for key, item in value.items()
+        }
+    if isinstance(value, list):
+        return [_redact_secret_value(item) for item in value]
+    return value
 
 
 def _contains_secret(candidate: MemoryCandidate) -> bool:

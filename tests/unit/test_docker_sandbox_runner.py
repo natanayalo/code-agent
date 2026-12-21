@@ -759,3 +759,34 @@ def test_build_docker_run_command_enforces_path_policy(tmp_path: Path) -> None:
         DockerSandboxRunnerError, match="Working directory is denied by path policy"
     ):
         _build_docker_run_command(request, image="alpine")
+
+
+def test_run_docker_command_redacts_secrets_on_oserror_and_timeout() -> None:
+    """Error paths (OSError, timeout) must redact secrets from command and partial output."""
+    from sandbox.runner import _handle_sandbox_timeout, _run_docker_command
+
+    secret = "ultra-secret-value-12345"
+    redactor = SecretRedactor([secret])
+    with (
+        patch("sandbox.runner.subprocess.Popen", side_effect=OSError(f"boom {secret}")),
+        pytest.raises(DockerSandboxRunnerError) as exc_info,
+    ):
+        _run_docker_command(["docker", "run", secret], timeout=5, redactor=redactor)
+    assert f"run {secret}" not in str(exc_info.value)
+
+    proc = MagicMock()
+    with (
+        patch("sandbox.runner._kill_docker_container"),
+        pytest.raises(DockerSandboxRunnerError) as timeout_exc,
+    ):
+        _handle_sandbox_timeout(
+            subprocess.TimeoutExpired(["docker", secret], 5),
+            proc,
+            ["docker", "run", secret],
+            5,
+            bytearray(f"out {secret}".encode()),
+            bytearray(f"err {secret}".encode()),
+            redactor=redactor,
+        )
+    assert secret not in str(timeout_exc.value)
+    assert "[REDACTED]" in str(timeout_exc.value)

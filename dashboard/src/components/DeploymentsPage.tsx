@@ -32,13 +32,14 @@ const mergeLabel: Record<MergeDeployment['state'], string> = {
 function ReleaseRow({ release }: { release: SeenemAllRelease }) {
   const deploy = useMutation({ mutationFn: () => api.deployments.deploy(release.run_id) });
   const initialStatus = deploy.data?.state ?? release.deployment;
+  const releaseIsTerminal = release.deployment !== null && release.deployment !== 'queued';
   const status = useQuery({
     queryKey: ['seenemall-deployment', release.run_id],
     queryFn: () => api.deployments.status(release.run_id),
-    enabled: initialStatus === 'queued',
+    enabled: initialStatus === 'queued' && !releaseIsTerminal,
     refetchInterval: ({ state }) => !state.data || state.data.state === 'queued' ? 4000 : false,
   });
-  const currentStatus = status.data?.state ?? initialStatus;
+  const currentStatus = releaseIsTerminal ? release.deployment : (status.data?.state ?? initialStatus);
 
   return (
     <li className="deployment-row">

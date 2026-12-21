@@ -223,7 +223,9 @@ def merge_budget_ledgers(
     existing.retries_used += additional.retries_used
     existing.wall_clock_seconds += additional.wall_clock_seconds
     for command_key, failures in additional.failed_command_attempts.items():
-        existing.failed_command_attempts[command_key] = failures
+        existing.failed_command_attempts[command_key] = (
+            existing.failed_command_attempts.get(command_key, 0) + failures
+        )
 
 
 def remaining_runtime_settings(
@@ -479,4 +481,4 @@ def _extract_json_object(text: str) -> str | None:
             json.loads(candidate)
             return candidate
         except json.JSONDecodeError:
-            search_from = end + 1
+            search_from = start + 1

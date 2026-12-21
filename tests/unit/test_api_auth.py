@@ -51,6 +51,19 @@ def test_build_api_auth_config_from_env_treats_blank_as_missing() -> None:
     assert config.cookie_secure_override is False
 
 
+def test_build_api_auth_config_strips_blank_and_padded_cookie_secure() -> None:
+    """Blank CODE_AGENT_COOKIE_SECURE must stay None so force_https/request scheme win."""
+    blank = build_api_auth_config_from_env(
+        {"CODE_AGENT_COOKIE_SECURE": "   ", "CODE_AGENT_API_FORCE_HTTPS": " true "}
+    )
+    assert blank.cookie_secure_override is None
+    assert blank.force_https is True
+    assert blank.is_cookie_secure() is True
+
+    padded = build_api_auth_config_from_env({"CODE_AGENT_COOKIE_SECURE": " 1 "})
+    assert padded.cookie_secure_override is True
+
+
 def test_is_cookie_secure_logic() -> None:
     """ApiAuthConfig.is_cookie_secure should handle overrides and headers correctly."""
     # 1. Default (no overrides, no request)

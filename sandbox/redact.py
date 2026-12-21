@@ -46,40 +46,40 @@ class StreamingRedactor:
     def __init__(self, redactor: SecretRedactor | None) -> None:
         self._redactor = redactor
         self._buffer = ""
-        self._max_secret_len = (
-            max((len(s) for s in redactor._secrets), default=0)
-            if redactor and redactor._secrets
-            else 0
+
+    def _hold_back_len(self) -> int:
+        # Hold back the longest active secret (queried dynamically so register()
+        # takes effect immediately) plus 128 chars for credentialed URL matching.
+        max_secret = (
+            max((len(s) for s in self._redactor._secrets), default=0) if self._redactor else 0
         )
+        return max_secret + 128
+
+    def _sanitize(self, text: str) -> str:
+        sanitized = mask_url_credentials(text)
+        return self._redactor.redact(sanitized) if self._redactor else sanitized
 
     def push(self, chunk: str) -> str:
         """Process a chunk of text, returning safe redacted output and buffering the rest."""
-        if not self._redactor or not self._max_secret_len:
-            return mask_url_credentials(chunk)
-
         self._buffer += chunk
-
-        # We must hold back max_secret_len - 1 characters to ensure we don't
-        # emit the prefix of a secret that spans chunk boundaries.
-        # We also hold back an extra 128 chars to allow mask_url_credentials regex to match.
-        hold_back = self._max_secret_len + 128
-
-        safe_len = len(self._buffer) - hold_back
-        if safe_len <= 0:
+        if not self._buffer:
             return ""
-
-        safe_part = self._buffer[:safe_len]
-        self._buffer = self._buffer[safe_len:]
-
-        sanitized = mask_url_credentials(safe_part)
-        return self._redactor.redact(sanitized)
+        # Redact the full buffer before slicing so secrets or credentialed URLs
+        # spanning the cut boundary are masked intact before emission.
+        sanitized = self._sanitize(self._buffer)
+        safe_len = len(sanitized) - self._hold_back_len()
+        if safe_len <= 0:
+            self._buffer = sanitized
+            return ""
+        emit = sanitized[:safe_len]
+        self._buffer = sanitized[safe_len:]
+        return emit
 
     def flush(self) -> str:
         """Process remaining buffered text."""
         if not self._buffer:
             return ""
-        sanitized = mask_url_credentials(self._buffer)
-        result = self._redactor.redact(sanitized) if self._redactor else sanitized
+        result = self._sanitize(self._buffer)
         self._buffer = ""
         return result
 

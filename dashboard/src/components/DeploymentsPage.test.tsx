@@ -102,4 +102,16 @@ describe('DeploymentsPage', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('Couldn’t queue deployment.');
     expect(screen.getByRole('button', { name: 'Deploy locally' })).toBeEnabled();
   });
+
+  it('replaces a cached queued status once Refresh releases reports a terminal state', async () => {
+    vi.mocked(api.deployments.list)
+      .mockResolvedValueOnce([{ ...release, deployment: 'queued' }])
+      .mockResolvedValueOnce([{ ...release, deployment: 'deployed' }]);
+    vi.mocked(api.deployments.status).mockResolvedValue({ run_id: release.run_id, state: 'queued' });
+    showDeployments();
+
+    expect(await screen.findByText('Deployment queued')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh releases' }));
+    expect(await screen.findByText('Deployed locally')).toBeInTheDocument();
+  });
 });
