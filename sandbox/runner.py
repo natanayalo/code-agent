@@ -132,10 +132,7 @@ def _kill_docker_container(command: list[str]) -> None:
             timeout=10,
         )
     except (OSError, subprocess.TimeoutExpired):
-        logger.warning(
-            "Failed to stop docker container after sandbox error",
-            extra={"container_name": container_name},
-        )
+        logger.warning("Failed to stop docker container after sandbox error")
 
 
 _read_stream_bounded = read_stream_bounded

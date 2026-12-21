@@ -771,8 +771,12 @@ def test_run_docker_command_redacts_secrets_on_oserror_and_timeout() -> None:
         patch("sandbox.runner.subprocess.Popen", side_effect=OSError(f"boom {secret}")),
         pytest.raises(DockerSandboxRunnerError) as exc_info,
     ):
-        _run_docker_command(["docker", "run", secret], timeout=5, redactor=redactor)
-    assert f"run {secret}" not in str(exc_info.value)
+        _run_docker_command(
+            ["docker", "run", "--name", "sandbox-test", "alpine", "echo", secret],
+            timeout=5,
+            redactor=redactor,
+        )
+    assert f"echo {secret}" not in str(exc_info.value)
 
     proc = MagicMock()
     with (
@@ -780,9 +784,9 @@ def test_run_docker_command_redacts_secrets_on_oserror_and_timeout() -> None:
         pytest.raises(DockerSandboxRunnerError) as timeout_exc,
     ):
         _handle_sandbox_timeout(
-            subprocess.TimeoutExpired(["docker", secret], 5),
+            subprocess.TimeoutExpired(["docker", "run", "alpine", "echo", secret], 5),
             proc,
-            ["docker", "run", secret],
+            ["docker", "run", "--name", "sandbox-test", "alpine", "echo", secret],
             5,
             bytearray(f"out {secret}".encode()),
             bytearray(f"err {secret}".encode()),
