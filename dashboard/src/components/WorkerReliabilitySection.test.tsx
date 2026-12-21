@@ -193,4 +193,77 @@ describe('WorkerReliabilitySection', () => {
     expect(tokenLabels[1].nextElementSibling).toHaveTextContent('Unavailable / Unavailable');
     expect(screen.queryByText(/cached/)).not.toBeInTheDocument();
   });
+
+  it('renders available and unavailable subscription quota snapshots', async () => {
+    const quotaSnapshot: ReliabilitySnapshot = {
+      ...snapshot,
+      payload: {
+        ...snapshot.payload,
+        quotas: {
+          antigravity: {
+            provider: 'antigravity',
+            status: 'ok',
+            reason: null,
+            plan_type: null,
+            windows: [
+              {
+                bucket: 'Gemini Models',
+                label: 'Weekly Limit Remaining',
+                window_kind: 'weekly',
+                remaining_percent: 56,
+                used_percent: 44,
+                resets_at: '2026-12-26T21:55:29Z',
+              },
+              {
+                bucket: 'Gemini Models',
+                label: 'Custom Window',
+                window_kind: 'other',
+                remaining_percent: null,
+                used_percent: null,
+                resets_at: null,
+              },
+            ],
+          },
+          codex: {
+            provider: 'codex',
+            status: 'ok',
+            reason: null,
+            plan_type: 'plus',
+            windows: [
+              {
+                bucket: 'codex',
+                label: 'Weekly Limit',
+                window_kind: 'weekly',
+                remaining_percent: 99,
+                used_percent: 1,
+                resets_at: '2026-12-27T07:31:02Z',
+              },
+            ],
+          },
+          offline: {
+            provider: 'offline',
+            status: 'unavailable',
+            reason: 'auth_not_mounted',
+            plan_type: null,
+            windows: [],
+          },
+          blank: {
+            provider: 'blank',
+            status: 'unavailable',
+            reason: null,
+            plan_type: null,
+            windows: [],
+          },
+        },
+      },
+    };
+    vi.mocked(api.getWorkerReliabilitySnapshot).mockResolvedValue(quotaSnapshot);
+    view('snapshot-quota');
+    expect(await screen.findByLabelText('Subscription quotas')).toBeVisible();
+    expect(screen.getByText('codex quota (plus)')).toBeVisible();
+    expect(screen.getByText(/56% remaining · resets/)).toBeVisible();
+    expect(screen.getByText(/99% remaining · resets/)).toBeVisible();
+    expect(screen.getByText('Unavailable (auth not mounted)')).toBeVisible();
+    expect(screen.getAllByText('Unavailable')).toHaveLength(2);
+  });
 });
