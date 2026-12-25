@@ -314,6 +314,8 @@ completed-task ledger; keep completed work here instead.
 
 ### Fixed
 
+- Fix: align core docker-compose restart policies to unless-stopped ([#555](https://github.com/natanayalo/code-agent/pull/555))
+
 - Fix: resolve 7 latent security, redaction, concurrency, and UI bugs ([#554](https://github.com/natanayalo/code-agent/pull/554))
 
 - Fix: capture nested agy usage tokens, isolate policy overrides, and support local evaluator endpoints ([#552](https://github.com/natanayalo/code-agent/pull/552))
