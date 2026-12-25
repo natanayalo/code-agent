@@ -126,10 +126,21 @@ def test_worker_waits_for_a_healthy_temporal_service(
         'tctl --address "$(hostname -i):7233" cluster health',
     ]
     assert worker_service["depends_on"]["temporal"]["condition"] == "service_healthy"
-    assert worker_service["restart"] == "on-failure"
+    assert worker_service["restart"] == "unless-stopped"
     assert worker_service["environment"]["CODE_AGENT_TEMPORAL_WORKER_ID"] == (
         "${CODE_AGENT_TEMPORAL_WORKER_ID:-}"
     )
+
+
+def test_core_services_use_aligned_restart_policies(
+    compose_config: dict[str, Any],
+) -> None:
+    """Core runtime services recover together while one-shot migrate stays manual."""
+    services = compose_config["services"]
+
+    for name in ("postgres", "temporal", "temporal-ui", "api", "worker", "dashboard"):
+        assert services[name]["restart"] == "unless-stopped"
+    assert services["migrate"]["restart"] == "no"
 
 
 def test_startup_script_waits_for_liveness_then_execution_readiness() -> None:
